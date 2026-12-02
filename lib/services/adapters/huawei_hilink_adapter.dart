@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:xml/xml.dart';
@@ -8,7 +10,7 @@ import '../modem_detector.dart';
 import 'modem_adapter.dart';
 
 /// Adapter for Huawei / Brovi / Soyealink HiLink XML API routers
-/// (E5577, E5573, B310, B312, B315, B525, H122, etc. on 192.168.8.1).
+/// (B535, E5783, E5577, E5573, B310, B312, B315, B525, H122, etc. on 192.168.8.1).
 class HuaweiHilinkAdapter implements ModemAdapter {
   @override
   final String gatewayIp;
@@ -50,6 +52,43 @@ class HuaweiHilinkAdapter implements ModemAdapter {
     return int.tryParse(clean) ?? fallback;
   }
 
+  static Uint8List _hexToBytes(String hex) {
+    final clean = hex.trim();
+    final out = Uint8List(clean.length ~/ 2);
+    for (var i = 0; i < out.length; i++) {
+      out[i] = int.parse(clean.substring(i * 2, i * 2 + 2), radix: 16);
+    }
+    return out;
+  }
+
+  static String _bytesToHex(List<int> bytes) {
+    final sb = StringBuffer();
+    for (final b in bytes) {
+      sb.write(b.toRadixString(16).padLeft(2, '0'));
+    }
+    return sb.toString();
+  }
+
+  static Uint8List _pbkdf2Sha256(
+      List<int> password, List<int> salt, int iterations) {
+    final hmac = Hmac(sha256, password);
+    final saltBlock = Uint8List(salt.length + 4)
+      ..setRange(0, salt.length, salt)
+      ..[salt.length] = 0
+      ..[salt.length + 1] = 0
+      ..[salt.length + 2] = 0
+      ..[salt.length + 3] = 1;
+    var u = Uint8List.fromList(hmac.convert(saltBlock).bytes);
+    final out = Uint8List.fromList(u);
+    for (var i = 1; i < iterations; i++) {
+      u = Uint8List.fromList(hmac.convert(u).bytes);
+      for (var j = 0; j < out.length; j++) {
+        out[j] ^= u[j];
+      }
+    }
+    return out;
+  }
+
   Future<bool> _refreshSesTok() async {
     try {
       final res = await _client
@@ -72,7 +111,7 @@ class HuaweiHilinkAdapter implements ModemAdapter {
         return true;
       }
 
-      // Fallback for older Huawei PTC CPEs (B310/E5573) using /api/webserver/token
+      // Fallback for Huawei/Brovi CPEs (B535/E5783/B310/E5573) using /api/webserver/token
       final tokRes = await _client
           .get(
             Uri.parse('http://$gatewayIp/api/webserver/token'),
@@ -85,7 +124,9 @@ class HuaweiHilinkAdapter implements ModemAdapter {
       if (tokRaw.contains('<token>')) {
         final doc2 = XmlDocument.parse(tokRaw);
         final t = _findTag(doc2, 'token');
-        if (t.isNotEmpty) _token = t;
+        if (t.isNotEmpty) {
+          _token = t.length > 32 ? t.substring(t.length - 32) : t;
+        }
         return true;
       }
       return res.statusCode > 0 && res.statusCode < 500;
@@ -153,6 +194,65 @@ class HuaweiHilinkAdapter implements ModemAdapter {
     }
   }
 
+  /// Attempts Huawei SCRAM-SHA-256 login (`challenge_login` -> `authentication_login`)
+  /// used on newer Huawei B535 / E5783 / Brovi / Soyealink firmwares.
+  /// Returns `null` if the modem does not implement SCRAM (`challenge_login` unsupported).
+  Future<(bool ok, String errorCode)?> _attemptScramLogin() async {
+    try {
+      await _refreshSesTok();
+      final rnd = Random.secure();
+      final nonceBytes = List<int>.generate(32, (_) => rnd.nextInt(256));
+      final firstNonce = _bytesToHex(nonceBytes);
+
+      final chRaw = await _apiPostRaw(
+        '/api/user/challenge_login',
+        '<request><username>$_username</username><firstnonce>$firstNonce</firstnonce><mode>1</mode></request>',
+        refreshToken: false,
+      );
+      if (!chRaw.contains('<servernonce>') || !chRaw.contains('<salt>')) {
+        return null;
+      }
+      final chDoc = XmlDocument.parse(chRaw);
+      final saltHex = _findTag(chDoc, 'salt');
+      final serverNonce = _findTag(chDoc, 'servernonce');
+      final iter = _toInt(_findTag(chDoc, 'iterations'), 100);
+      if (saltHex.isEmpty || serverNonce.isEmpty) return null;
+
+      final saltedPwd = _pbkdf2Sha256(
+        utf8.encode(_password),
+        _hexToBytes(saltHex),
+        iter.clamp(1, 20000),
+      );
+      // Huawei HiLink SCRAM quirk: key="Client Key", message=saltedPwd
+      final clientKey = Hmac(sha256, utf8.encode('Client Key'))
+          .convert(saltedPwd)
+          .bytes;
+      final storedKey = sha256.convert(clientKey).bytes;
+      final authMsg = utf8.encode('$firstNonce,$serverNonce,$serverNonce');
+      final signature = Hmac(sha256, authMsg).convert(storedKey).bytes;
+      final proof = Uint8List(clientKey.length);
+      for (var i = 0; i < clientKey.length; i++) {
+        proof[i] = clientKey[i] ^ signature[i];
+      }
+      final proofHex = _bytesToHex(proof);
+
+      final authRaw = await _apiPostRaw(
+        '/api/user/authentication_login',
+        '<request><clientproof>$proofHex</clientproof><finalnonce>$serverNonce</finalnonce></request>',
+        refreshToken: false,
+      );
+      if (RegExp(r'<response>', caseSensitive: false).hasMatch(authRaw) &&
+          !authRaw.contains('<error>')) {
+        return (true, '');
+      }
+      final code =
+          RegExp(r'<code>(\d+)</code>').firstMatch(authRaw)?.group(1) ?? '';
+      return (false, code);
+    } catch (_) {
+      return null;
+    }
+  }
+
   @override
   Future<LoginOutcome> loginWithOutcome(String username, String password) async {
     _username = username.trim().isEmpty ? 'admin' : username.trim();
@@ -177,6 +277,32 @@ class HuaweiHilinkAdapter implements ModemAdapter {
     if (_findTag(stateDoc, 'State') == '0') {
       return const LoginOutcome(success: true);
     }
+
+    // 1. Try modern SCRAM-SHA-256 first (Huawei B535 / E5783 / Brovi / Soyealink)
+    // If router doesn't support SCRAM, `_attemptScramLogin` returns null without burning attempts.
+    final scramRes = await _attemptScramLogin();
+    if (scramRes != null) {
+      final (ok, scramCode) = scramRes;
+      if (ok || scramCode == '108003') {
+        return const LoginOutcome(success: true);
+      }
+      if (scramCode.isNotEmpty) {
+        if (scramCode == '108007' || scramCode == '108010') {
+          return const LoginOutcome(
+            success: false,
+            wrongCredentials: false,
+            message:
+                'المودم أوقف الدخول مؤقتاً بسبب محاولات خاطئة كثيرة. انتظر بضع دقائق ثم حاول.',
+          );
+        }
+        return const LoginOutcome(
+          success: false,
+          wrongCredentials: true,
+          message: 'كلمة المرور غير صحيحة.',
+        );
+      }
+    }
+
     final pwType = _findTag(stateDoc, 'password_type');
     final types = pwType == '0' ? const ['0', '4'] : const ['4', '0'];
 

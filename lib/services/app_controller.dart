@@ -234,10 +234,16 @@ class AppController extends ChangeNotifier {
     notifyListeners();
 
     try {
-      // Always re-bind to Wi-Fi and verify the active modem fingerprint before login
-      // so switching between two modems (even both on 192.168.0.1 or in Airplane Mode)
-      // never reuses a stale adapter.
-      await detectModem(keepLastError: true);
+      // Check current Wi-Fi link (~15ms). Only re-run full network fingerprinting
+      // if Wi-Fi changed or no reachable modem is cached yet — makes login instant!
+      final wifi = await WifiNetworkBinder.query(bind: true);
+      final currentSig = '${wifi.connected}|${wifi.gateway}|${wifi.localIp}';
+      final needsDetect = _adapter == null ||
+          !_identity.reachable ||
+          currentSig != _lastSeenWifiSig;
+      if (needsDetect) {
+        await detectModem(keepLastError: true);
+      }
 
       if (_adapter == null || !_identity.reachable) {
         _lastError = _identity.statusMessage.isNotEmpty
@@ -249,7 +255,19 @@ class AppController extends ChangeNotifier {
       // Password-only modems: the login screen sends `admin` internally.
       final effectiveUser = username.trim().isEmpty ? 'admin' : username.trim();
 
-      final outcome = await _adapter!.loginWithOutcome(effectiveUser, password);
+      var outcome = await _adapter!.loginWithOutcome(effectiveUser, password);
+      // If user switched between two modems sharing the same IP without Wi-Fi sig change,
+      // re-fingerprint once if transport/protocol failed (not wrong password).
+      if (!outcome.success && !outcome.wrongCredentials && !needsDetect) {
+        await detectModem(keepLastError: true);
+        if (_adapter != null && _identity.reachable) {
+          outcome = await _adapter!.loginWithOutcome(effectiveUser, password);
+        } else if (_identity.statusMessage.isNotEmpty) {
+          _lastError = _identity.statusMessage;
+          return false;
+        }
+      }
+
       if (!outcome.success) {
         _lastError = outcome.message.isNotEmpty
             ? outcome.message

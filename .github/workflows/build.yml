@@ -138,20 +138,21 @@ jobs:
       - name: Build Ultra-Slim Split-ABI Release APKs
         run: |
           flutter build apk --release --split-per-abi --tree-shake-icons --obfuscate --split-debug-info=/tmp/symbols
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ModemZaid-arm64-v1.6.1.apk
-          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk ModemZaid-arm32-v1.6.1.apk
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ModemZaid-arm64-v1.7.0.apk
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk ModemZaid-arm32-v1.7.0.apk
           ls -lh ModemZaid-arm*.apk
 
       - name: Publish Slim APKs to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.6.1
-          name: "مودم زيد v1.6.1 — إصلاح جذري لمودمات كلمة المرور الواحدة ومودمات Demo-Webs / Star Speed"
+          tag_name: v1.7.0
+          name: "مودم زيد v1.7.0 — دعم شامل لمودمات يمن فورجي ودخول حقيقي صارم فائق السرعة"
           body: |
-            إصدار **مودم زيد v1.6.1 (Modem Zaid)**:
-            - **إصلاح جذري لمودمات كلمة المرور الواحدة (`Demo-Webs` / `Star Speed` / `Qualcomm /reqproc` / `ZTE` / `Olax`)**: معالجة بايتات `NUL` في ردود JSON وإضافة ترويسات `Origin` و `application/x-www-form-urlencoded` القياسية، وتجربة الدخول تلقائياً بكلمة المرور فقط وباسم المستخدم (`admin`) مع تشفيرات `Base64` / `SHA-256` / `MD5` / نص مباشر.
-            - **تبسيط الواجهة**: إزالة نافذة محلل المودم اليدوية وجعل الاكتشاف والتكيف يعمل تلقائياً بالكامل في الخلفية بدون أي تعقيد.
+            إصدار **مودم زيد v1.7.0 (Modem Zaid)**:
+            - **دخول حقيقي 100% وحظر شبكات الكروت (Hotspot)**: منع الدخول الوهمي نهائياً واكتشاف بوابات شبكات الكروت (`MikroTik Hotspot` وغيرها) وتنبيه المستخدم فوراً، والتحقق الفعلي من الجلسة وبيانات المودم قبل فتح الواجهة.
+            - **دعم شامل لكافة مودمات يمن فورجي**: إضافة بروتوكول `SCRAM-SHA-256` لمودمات `Huawei B535 / E5783 / Brovi`، وتوسيع توافقية `ZTE` (`MF293N`, `MF937`, `U10s Pro`)، و`StarSpeed` (`MF600`, `850 Pro`)، و`Olax` (`MF982`, `MT80`, `MT80 Pro`)، و`ZLT` (`M90 Pro`, `M90M`, `M60m`, `S25a`)، و`Vortex` (الجيل 1-4 و`Power`)، و`SAM` (`M50`, `M50 Pro`)، و`Cool 4G`، و`WeGo`، و`Falcon`، و`Jeep 4G`، و`Opera 4G`، و`Jetpack`، و`UniFi 4G`.
+            - **سرعة مضاعفة 4× في الفحص والدخول**: فحص متوازٍ (`Parallel Fingerprinting`) للبوابات والبروتوكولات واستعلامات الحالة المقسمة المرنة مع قراءة رسائل المودم والتحكم الحقيقي بخصائصه.
           files: |
-            ModemZaid-arm64-v1.6.1.apk
-            ModemZaid-arm32-v1.6.1.apk
+            ModemZaid-arm64-v1.7.0.apk
+            ModemZaid-arm32-v1.7.0.apk
           make_latest: true

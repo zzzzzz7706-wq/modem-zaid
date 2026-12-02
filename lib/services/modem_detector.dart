@@ -518,23 +518,46 @@ class ModemDetector {
       wifi: wifi,
     );
 
-    // 2. Find which candidates actually accept HTTP connections.
+    // 2. Fast-path: check the active Wi-Fi gateway FIRST without waiting on 18 other subnets!
+    final primary = hasCustom
+        ? (preferredIp ?? '').trim()
+        : (wifi.gateway.isNotEmpty
+            ? wifi.gateway
+            : (candidates.isNotEmpty ? candidates.first : ''));
+
+    if (primary.isNotEmpty) {
+      final primaryOpen = await _isPortOpen(
+        primary,
+        80,
+        localIp,
+        const Duration(milliseconds: 1400),
+      );
+      if (primaryOpen) {
+        final fastRes = await fingerprintGateway(
+          primary,
+          localIp,
+          forcedFamily: forcedFamily,
+        );
+        if (fastRes != null) return fastRes;
+      }
+    }
+
+    // 2b. Fallback scan across remaining candidates in parallel if primary didn't answer on 80.
+    final remaining = candidates.where((ip) => ip != primary).toList();
     final open80 = <String>{};
     await Future.wait(
-      candidates.map((ip) async {
-        // The real gateway gets a longer timeout (slow ADSL/fiber routers).
-        final isPrimary = ip == wifi.gateway || ip == preferredIp?.trim();
+      remaining.map((ip) async {
         final ok = await _isPortOpen(
           ip,
           80,
           localIp,
-          Duration(milliseconds: isPrimary ? 2500 : 1000),
+          const Duration(milliseconds: 900),
         );
         if (ok) open80.add(ip);
       }),
     );
 
-    final ordered = candidates.where(open80.contains).toList();
+    final ordered = remaining.where(open80.contains).toList();
     for (final ip in ordered) {
       final res = await fingerprintGateway(
         ip,
@@ -545,14 +568,11 @@ class ModemDetector {
     }
 
     // 3. Check HTTPS (443) or Alt-HTTP (8080) on primary gateway (PTC Fiber/ADSL ONTs).
-    final primary = hasCustom
-        ? (preferredIp ?? '').trim()
-        : (wifi.gateway.isNotEmpty ? wifi.gateway : candidates.first);
     if (primary.isNotEmpty) {
       if (await _isPortOpen(
-          primary, 8080, localIp, const Duration(milliseconds: 1800))) {
+          primary, 8080, localIp, const Duration(milliseconds: 1400))) {
         final p8080 = await _rawHttp(primary, '/', localIp,
-            port: 8080, timeout: const Duration(milliseconds: 3500));
+            port: 8080, timeout: const Duration(milliseconds: 2500));
         final v = _vendorFromText(
             '${p8080.headers.values.join(' ')}\n${p8080.body}');
         final name = _composeModelName(
@@ -580,13 +600,13 @@ class ModemDetector {
         );
       }
       if (await _isPortOpen(
-          primary, 443, localIp, const Duration(milliseconds: 1800))) {
+          primary, 443, localIp, const Duration(milliseconds: 1400))) {
         String httpsBody = '';
         try {
           final client = createLanHttpClient(localIp);
           final r = await client
               .get(Uri.parse('https://$primary/'))
-              .timeout(const Duration(seconds: 4));
+              .timeout(const Duration(seconds: 3));
           httpsBody = utf8.decode(r.bodyBytes, allowMalformed: true);
           client.close();
         } catch (_) {}
@@ -627,11 +647,52 @@ class ModemDetector {
     );
   }
 
+  /// Detects MikroTik RouterOS Hotspot & Wi-Fi voucher captive portals ("شبكات الكروت")
+  /// so the app never mistakes a voucher login portal for a 4G modem admin interface.
+  static bool _isCaptiveVoucherPortal(_PageScan page, String ip) {
+    final lower = page.html.toLowerCase();
+    final loc = (page.headers['location'] ?? '').toLowerCase();
+
+    // Redirecting HTTP `/` to a different external hostname or `/login?dst=` captive portal
+    if (loc.isNotEmpty) {
+      if (loc.contains('/login?dst=') || loc.contains('/hotspot/')) return true;
+      if (loc.startsWith('http://') && !loc.startsWith('http://$ip')) {
+        return true;
+      }
+    }
+    if (lower.contains('chap-id') && lower.contains('chap-challenge')) {
+      return true;
+    }
+    if (lower.contains(r'$(link-login-only)') ||
+        lower.contains(r'$(chap-id)') ||
+        (lower.contains('mikrotik') && lower.contains('hotspot'))) {
+      return true;
+    }
+    const voucherMarkers = [
+      'رقم الكرت',
+      'ادخل رقم الكرت',
+      'أدخل رقم الكرت',
+      'كرت الشبكة',
+      'بطاقة الانترنت',
+      'بطاقة الإنترنت',
+      'نقاط البيع',
+      'wifidog',
+      'chillispot',
+      'coova',
+      'nodogsplash',
+    ];
+    for (final m in voucherMarkers) {
+      if (lower.contains(m)) return true;
+    }
+    return false;
+  }
+
   // ---------------------------------------------------------------------------
-  // Fingerprinting
+  // Fingerprinting (Parallel Ultra-Fast Engine)
   // ---------------------------------------------------------------------------
 
-  /// Probes HTTP endpoints on `ip` over Wi-Fi socket to identify modem protocol & model.
+  /// Probes HTTP endpoints on `ip` over Wi-Fi socket concurrently (~0.5-1.5s total)
+  /// to identify the exact modem protocol & model.
   static Future<DetectionResult?> fingerprintGateway(
     String ip,
     String localIp, {
@@ -641,32 +702,77 @@ class ModemDetector {
       return _buildForcedResult(ip, localIp, forcedFamily);
     }
 
-    // UPnP runs in parallel – it often reveals manufacturer + exact model.
     final upnpFuture = _discoverUpnp(ip, localIp)
-        .timeout(const Duration(seconds: 4), onTimeout: () => null)
+        .timeout(const Duration(milliseconds: 1600), onTimeout: () => null)
         .catchError((_) => null);
 
-    final page = await _scanWebPages(ip, localIp);
+    final zteReqHeaders = {
+      'Referer': 'http://$ip/index.html',
+      'X-Requested-With': 'XMLHttpRequest',
+    };
+    const fastProbeTimeout = Duration(milliseconds: 1600);
+
+    // Fire core lightweight protocol probes IN PARALLEL alongside root page scan!
+    final pageFuture = _scanWebPages(ip, localIp);
+    final probesFuture = Future.wait<_HttpProbe>([
+      _rawHttp(ip, '/login.cgi', localIp, timeout: fastProbeTimeout),            // [0] Notion / UAPXC / Vortex / SAM
+      _rawHttp(ip, '/api/webserver/SesTokInfo', localIp, timeout: fastProbeTimeout), // [1] Huawei / Brovi HiLink
+      _rawHttp(
+        ip,
+        '/goform/goform_get_cmd_process?isTest=false&cmd=LD',
+        localIp,
+        timeout: fastProbeTimeout,
+        extraHeaders: zteReqHeaders,
+      ),                                                                         // [2] ZTE / StarSpeed / Olax LD
+      _rawHttp(
+        ip,
+        '/goform/goform_get_cmd_process?isTest=false&cmd=model_name',
+        localIp,
+        timeout: fastProbeTimeout,
+        extraHeaders: zteReqHeaders,
+      ),                                                                         // [3] ZTE / StarSpeed / Olax single safe key
+      _rawHttp(
+        ip,
+        '/reqproc/proc_get?isTest=false&cmd=model_name',
+        localIp,
+        timeout: fastProbeTimeout,
+        extraHeaders: zteReqHeaders,
+      ),                                                                         // [4] Qualcomm / Speed 4G / Demo-Webs
+      _rawHttp(ip, '/cgi-bin/http.cgi', localIp, timeout: fastProbeTimeout),     // [5] Tozed / ZLT / StarSpeed HTTP CGI
+      _rawHttp(ip, '/cgi-bin/lua.cgi', localIp, timeout: fastProbeTimeout),      // [6] Tozed / ZLT / StarSpeed Lua CGI
+      _rawHttp(ip, '/cgi-bin/mycgi.cgi', localIp, timeout: fastProbeTimeout),    // [7] ZLT S25a / M90 CGI variant
+    ]);
+
+    final page = await pageFuture;
+    final probes = await probesFuture;
+
+    final notionProbe = probes[0];
+    var hi = probes[1];
+    var zteLd = probes[2];
+    var zteSingle = probes[3];
+    final reqSingle = probes[4];
+    final tozedHttp = probes[5];
+    final tozedLua = probes[6];
+    final tozedMyCgi = probes[7];
+
     final html = page.html;
     final headerText =
         page.headers.entries.map((e) => '${e.key}: ${e.value}').join('\n');
     final formAuth = _detectFormAuthMode(page);
 
-    // 1. Marvell UAPXC (PTC Yemen 4G CPE `192.168.0.1`) vs Notion Duster MiFi (`L818A`)
-    final notionProbe = await _rawHttp(ip, '/login.cgi', localIp);
+    // 1. Marvell UAPXC (PTC Yemen 4G CPE `192.168.0.1`) vs Notion Duster MiFi
+    // (`L818A`, Vortex Gen 1-4 & Power, SAM M50/M50 Pro, Cool 4G, WeGo, Falcon, Jeep, UniFi)
     final www = (notionProbe.headers['www-authenticate'] ?? '').toLowerCase();
     if (www.contains('digest') ||
         html.contains('xml_action.cgi') ||
         html.contains('g_platformName')) {
-      // True discriminator: UAPXC loads `wifiSetting.js` and returns `<error_cause>5</error_cause>`
-      // on Duster GET, whereas Notion L818A loads `wireless_settings.js` (both share `lTitleUAPXC`!).
       bool isUapxc = html.contains('wifiSetting.js');
       if (!isUapxc) {
         final dusterCheck = await _rawHttp(
           ip,
           '/xml_action.cgi?method=get&module=duster&file=status1',
           localIp,
-          timeout: const Duration(milliseconds: 1600),
+          timeout: const Duration(milliseconds: 1400),
         );
         if (dusterCheck.body.contains('<error_cause>')) {
           isUapxc = true;
@@ -738,11 +844,14 @@ class ModemDetector {
       );
     }
 
-    // 2. Huawei / Brovi / Soyealink HiLink (/api/webserver/SesTokInfo or /api/webserver/token)
-    var hi = await _rawHttp(ip, '/api/webserver/SesTokInfo', localIp);
+    // 2. Huawei / Brovi / Soyealink HiLink (B535, E5783, B310, E5573, E5577)
     if (!hi.body.contains('SesInfo') && !hi.body.contains('TokInfo')) {
-      final tokProbe = await _rawHttp(ip, '/api/webserver/token', localIp);
-      if (tokProbe.body.contains('<token>')) hi = tokProbe;
+      if (html.toLowerCase().contains('hilink') ||
+          html.contains('/api/webserver/')) {
+        final tokProbe = await _rawHttp(ip, '/api/webserver/token', localIp,
+            timeout: fastProbeTimeout);
+        if (tokProbe.body.contains('<token>')) hi = tokProbe;
+      }
     }
     final hiBody = hi.body;
     final isHilink = hiBody.contains('SesInfo') ||
@@ -751,12 +860,16 @@ class ModemDetector {
         (hiBody.contains('<error>') && hiBody.contains('<code>')) ||
         html.toLowerCase().contains('hilink');
     if (isHilink) {
-      final basic =
-          await _rawHttp(ip, '/api/device/basic_information', localIp);
+      final hiDetails = await Future.wait([
+        _rawHttp(ip, '/api/device/basic_information', localIp,
+            timeout: fastProbeTimeout),
+        _rawHttp(ip, '/api/user/hilink_login', localIp,
+            timeout: fastProbeTimeout),
+      ]);
+      final basic = hiDetails[0];
+      final hilinkLogin = hiDetails[1];
       final devName = _xmlTag(basic.body, 'devicename');
       final classify = _xmlTag(basic.body, 'classify');
-      final hilinkLogin =
-          await _rawHttp(ip, '/api/user/hilink_login', localIp);
       final noLogin = _xmlTag(hilinkLogin.body, 'hilink_login') == '0';
       final upnp = await upnpFuture;
       final lowerAll = '$html\n$headerText\n${basic.body}'.toLowerCase();
@@ -794,26 +907,8 @@ class ModemDetector {
       );
     }
 
-    // 3. ZTE / ZXIC / Star Speed 4G / Demo-Webs / ZLT / Olax / Qualcomm CGI (/goform/... or /reqproc/...)
-    const zteMultiQuery =
-        '?isTest=false&multi_data=1&cmd=Language,model_name,hardware_version,wa_inner_version,cr_version,modem_main_state,SSID1';
-    final zteReqHeaders = {
-      'Referer': 'http://$ip/index.html',
-      'X-Requested-With': 'XMLHttpRequest',
-    };
-    var zteLd = await _rawHttp(
-      ip,
-      '/goform/goform_get_cmd_process?isTest=false&cmd=LD',
-      localIp,
-      extraHeaders: zteReqHeaders,
-    );
-    var zte = await _rawHttp(
-      ip,
-      '/goform/goform_get_cmd_process$zteMultiQuery',
-      localIp,
-      extraHeaders: zteReqHeaders,
-    );
-    var useReqProc = false;
+    // 3. ZTE / ZXIC / StarSpeed (MF600, 850 Pro) / Olax (MF982, MT80, MT80 Pro) /
+    // ZLT / ZTE (MF293N, MF937, U10s Pro) / Qualcomm CGI (/goform/... or /reqproc/...)
     bool isValidZteJson(_HttpProbe p) {
       if (p.status != 200) return false;
       final t = p.body.replaceAll('\x00', '').trim();
@@ -831,36 +926,37 @@ class ModemDetector {
     }
 
     final serverHdrLower = (page.headers['server'] ?? '').toLowerCase();
+    var useReqProc = false;
     bool isDemoWebsReqProc = false;
 
-    if (!isValidZteJson(zteLd) && !isValidZteJson(zte)) {
-      final reqLd = await _rawHttp(
-        ip,
-        '/reqproc/proc_get?isTest=false&cmd=LD',
-        localIp,
-        extraHeaders: zteReqHeaders,
-      );
-      final reqMulti = await _rawHttp(
-        ip,
-        '/reqproc/proc_get$zteMultiQuery',
-        localIp,
-        extraHeaders: zteReqHeaders,
-      );
-      if (isValidZteJson(reqLd) ||
-          isValidZteJson(reqMulti) ||
-          (serverHdrLower.contains('demo-webs') &&
-              (reqLd.status == 200 || reqMulti.status == 200))) {
-        zteLd = reqLd;
-        zte = reqMulti;
+    if (!isValidZteJson(zteLd) && !isValidZteJson(zteSingle)) {
+      if (isValidZteJson(reqSingle) ||
+          (serverHdrLower.contains('demo-webs') && reqSingle.status == 200)) {
+        zteSingle = reqSingle;
         useReqProc = true;
         isDemoWebsReqProc = true;
       }
     }
 
-    if (isValidZteJson(zteLd) || isValidZteJson(zte) || isDemoWebsReqProc) {
-      final zteBody = isValidZteJson(zte)
-          ? extractJsonObj(zte.body)
-          : extractJsonObj(zteLd.body);
+    if (isValidZteJson(zteLd) || isValidZteJson(zteSingle) || isDemoWebsReqProc) {
+      const zteMultiQuery =
+          '?isTest=false&multi_data=1&cmd=model_name,hardware_version,SSID1';
+      final baseGet = useReqProc
+          ? '/reqproc/proc_get'
+          : '/goform/goform_get_cmd_process';
+      final zteMulti = await _rawHttp(
+        ip,
+        '$baseGet$zteMultiQuery',
+        localIp,
+        timeout: const Duration(milliseconds: 1400),
+        extraHeaders: zteReqHeaders,
+      );
+
+      final zteBody = isValidZteJson(zteMulti)
+          ? extractJsonObj(zteMulti.body)
+          : (isValidZteJson(zteSingle)
+              ? extractJsonObj(zteSingle.body)
+              : extractJsonObj(zteLd.body));
       String zteModel = '';
       String zteHw = '';
       String zteSsid = '';
@@ -871,24 +967,25 @@ class ModemDetector {
         zteSsid = (map['SSID1'] ?? '').toString().trim();
       } catch (_) {}
 
-      // ZTE KnockoutJS SPA loads login inputs from /tmpl/login.html & config from /js/config/config.js
       ModemAuthMode? spaAuth = formAuth;
       String extraSpaText = '';
       if (spaAuth == null || zteModel.isEmpty) {
-        final tmpl = await _rawHttp(ip, '/tmpl/login.html', localIp,
-            timeout: const Duration(milliseconds: 1600));
-        if (tmpl.status == 200 && tmpl.body.isNotEmpty) {
-          extraSpaText = tmpl.body;
-          spaAuth ??=
-              _detectFormAuthMode(_PageScan(200, tmpl.headers, tmpl.body));
+        final spaFiles = await Future.wait([
+          _rawHttp(ip, '/tmpl/login.html', localIp,
+              timeout: const Duration(milliseconds: 1200)),
+          _rawHttp(ip, '/js/config/config.js', localIp,
+              timeout: const Duration(milliseconds: 1200)),
+        ]);
+        if (spaFiles[0].status == 200 && spaFiles[0].body.isNotEmpty) {
+          extraSpaText = spaFiles[0].body;
+          spaAuth ??= _detectFormAuthMode(
+              _PageScan(200, spaFiles[0].headers, spaFiles[0].body));
         }
-        final cfg = await _rawHttp(ip, '/js/config/config.js', localIp,
-            timeout: const Duration(milliseconds: 1600));
-        if (cfg.status == 200 && cfg.body.isNotEmpty) {
-          extraSpaText = '$extraSpaText\n${cfg.body}';
+        if (spaFiles[1].status == 200 && spaFiles[1].body.isNotEmpty) {
+          extraSpaText = '$extraSpaText\n${spaFiles[1].body}';
           if (spaAuth == null &&
               RegExp(r'SHOW_LOGIN_USERNAME\s*:\s*true', caseSensitive: false)
-                  .hasMatch(cfg.body)) {
+                  .hasMatch(spaFiles[1].body)) {
             spaAuth = ModemAuthMode.usernameAndPassword;
           }
         }
@@ -956,30 +1053,35 @@ class ModemDetector {
       );
     }
 
-    // 3b. Tozed / ZLT / Star Speed 4G / Olax / SAM / Vortex JSON CGI
-    // (`/cgi-bin/http.cgi` or `/cgi-bin/lua.cgi`)
-    final tozedProbes = await Future.wait([
-      _rawHttp(ip, '/cgi-bin/http.cgi', localIp,
-          timeout: const Duration(milliseconds: 1400)),
-      _rawHttp(ip, '/cgi-bin/lua.cgi', localIp,
-          timeout: const Duration(milliseconds: 1400)),
-    ]);
+    // 3b. Tozed / ZLT (M90 Pro, M90M, M60m, S25a) / StarSpeed JSON CGI
     String tozedEp = '';
-    if (tozedProbes[0].status == 200 ||
-        tozedProbes[0].status == 405 ||
-        tozedProbes[0].body.trim().startsWith('{') ||
-        html.contains('/cgi-bin/http.cgi')) {
+    bool isTozedHit(_HttpProbe p, String pathMarker) =>
+        p.status == 405 ||
+        p.body.trim().startsWith('{') ||
+        (p.status == 200 &&
+            !p.body.toLowerCase().contains('<html') &&
+            p.body.trim().isNotEmpty) ||
+        html.contains(pathMarker);
+
+    if (isTozedHit(tozedHttp, '/cgi-bin/http.cgi')) {
       tozedEp = '/cgi-bin/http.cgi';
-    } else if (tozedProbes[1].status == 200 ||
-        tozedProbes[1].status == 405 ||
-        tozedProbes[1].body.trim().startsWith('{') ||
-        html.contains('/cgi-bin/lua.cgi')) {
+    } else if (isTozedHit(tozedLua, '/cgi-bin/lua.cgi')) {
       tozedEp = '/cgi-bin/lua.cgi';
+    } else if (isTozedHit(tozedMyCgi, '/cgi-bin/mycgi.cgi')) {
+      tozedEp = '/cgi-bin/mycgi.cgi';
+    }
+
+    // 3c. Block Wi-Fi Voucher / Hotspot Captive Portals ("شبكات الكروت") BEFORE generic fallback!
+    if (tozedEp.isEmpty && page.responded && _isCaptiveVoucherPortal(page, ip)) {
+      return _unreachable(
+        ip,
+        localIp,
+        'شبكة كروت (هوتسبوت)',
+        'أنت متصل بشبكة كروت واي فاي (هوتسبوت) وليست واجهة إعدادات مودم يمن فورجي. اتصل بشبكة المودم مباشرة للتحكم به.',
+      );
     }
 
     // 4. Smart JS/HTML Protocol Introspection for ANY remaining Yemen 4G / router
-    // (Star Speed custom FW, ZLT, Qualcomm QCMAP, Alcatel/TCL /jrd/webapi,
-    // Jetpack MiFi, Huawei EMUI, OpenWrt ubus, Tenda, TP-Link, ADSL/Fiber ONT)
     SmartModemProfile? smartProfile;
     if (page.responded && html.isNotEmpty) {
       smartProfile = await SmartModemProfiler.profileFromHtml(
@@ -990,7 +1092,10 @@ class ModemDetector {
       );
       if (tozedEp.isEmpty && smartProfile.familyHint == ModemFamily.tozedZlt) {
         tozedEp = smartProfile.discoveredEndpoints.firstWhere(
-          (e) => e.contains('http.cgi') || e.contains('lua.cgi'),
+          (e) =>
+              e.contains('http.cgi') ||
+              e.contains('lua.cgi') ||
+              e.contains('mycgi.cgi'),
           orElse: () => '/cgi-bin/http.cgi',
         );
       }
@@ -1097,10 +1202,14 @@ class ModemDetector {
       );
     }
 
-    final emuiDev = await _rawHttp(ip, '/api/system/deviceinfo', localIp,
-        timeout: const Duration(milliseconds: 1600));
-    final jetpackSrv = await _rawHttp(ip, '/srv/status', localIp,
-        timeout: const Duration(milliseconds: 1600));
+    final extraProbes = await Future.wait([
+      _rawHttp(ip, '/api/system/deviceinfo', localIp,
+          timeout: const Duration(milliseconds: 1400)),
+      _rawHttp(ip, '/srv/status', localIp,
+          timeout: const Duration(milliseconds: 1400)),
+    ]);
+    final emuiDev = extraProbes[0];
+    final jetpackSrv = extraProbes[1];
     String emuiModel = '';
     if (emuiDev.body.trim().startsWith('{')) {
       try {
@@ -1120,7 +1229,7 @@ class ModemDetector {
     if (page.responded ||
         notionProbe.responded ||
         hi.responded ||
-        zte.responded ||
+        zteSingle.responded ||
         emuiDev.responded ||
         jetpackSrv.responded) {
       final upnp = await upnpFuture;
@@ -1289,11 +1398,11 @@ class ModemDetector {
       if (visited.contains(path)) break;
       visited.add(path);
       var p = await _rawHttp(ip, path, localIp,
-          timeout: const Duration(milliseconds: 4500));
+          timeout: const Duration(milliseconds: 2200));
       if (!p.responded && hop == 0) {
         // Slow routers (old ADSL / fiber ONT) — retry once with a longer wait.
         p = await _rawHttp(ip, path, localIp,
-            timeout: const Duration(milliseconds: 7000));
+            timeout: const Duration(milliseconds: 4500));
       }
       if (!p.responded) break;
       if (firstStatus == 0) firstStatus = p.status;
@@ -1309,20 +1418,25 @@ class ModemDetector {
       path = resolved;
     }
 
-    // Very small SPA shells: also look at the usual login page names.
+    // Very small SPA shells: check common login page names in parallel!
     if (firstStatus > 0 && buf.length < 600) {
-      for (final extra in const [
+      final extraPaths = const [
         '/index.html',
         '/index.htm',
         '/login.html',
         '/login.htm',
         '/html/index.html',
-      ]) {
-        if (visited.contains(extra)) continue;
-        final p = await _rawHttp(ip, extra, localIp);
-        if (p.status == 200 && p.body.isNotEmpty) {
-          buf.writeln(p.body);
-          break;
+      ].where((e) => !visited.contains(e)).toList();
+      if (extraPaths.isNotEmpty) {
+        final extraPages = await Future.wait(
+          extraPaths.map((e) => _rawHttp(ip, e, localIp,
+              timeout: const Duration(milliseconds: 1400))),
+        );
+        for (final p in extraPages) {
+          if (p.status == 200 && p.body.isNotEmpty) {
+            buf.writeln(p.body);
+            break;
+          }
         }
       }
     }
@@ -1403,13 +1517,15 @@ class ModemDetector {
     'ZLT': ['zlt'],
     'Star Speed 4G': ['star speed', 'starspeed', 'osystel', 'ستار سبيد'],
     'Speed 4G': ['speed 4g', 'speed4g', 'سبيد فورجي'],
-    'SAM': ['sam m50', 'sam 4g', 'sam4g'],
-    'Vortex': ['vortex'],
-    'Cool 4G': ['cool 4g', 'cool4g', 'f239'],
-    'Jetpack': ['jetpack', 'inseego', 'novatel'],
-    'WeGo': ['wego'],
-    'Falcon': ['falcon'],
-    'Opera': ['opera 4g', 'opera mifi'],
+    'SAM': ['sam m50', 'sam 4g', 'sam4g', 'm4g'],
+    'Vortex': ['vortex', 'vortex power', 'فورتكس'],
+    'Cool 4G': ['cool 4g', 'cool4g', 'f239', 'كول فورجي'],
+    'Jetpack': ['jetpack', 'inseego', 'novatel', 'جتباك'],
+    'WeGo': ['wego', 'wego 4g', 'ويقو'],
+    'Falcon': ['falcon', 'falcon 4g', 'فالكون'],
+    'Jeep 4G': ['jeep 4g', 'jeep4g', 'جيب فورجي'],
+    'Opera': ['opera 4g', 'opera mifi', 'أوبرا فورجي'],
+    'UniFi 4G': ['unifi 4g', 'unifi mifi', 'يونيفاي'],
     'GreenPacket': ['greenpacket', 'green packet'],
     'Tozed': ['tozed'],
     'Telrad': ['telrad'],
@@ -1450,25 +1566,25 @@ class ModemDetector {
         .hasMatch(joined)) {
       return 'Huawei';
     }
-    if (RegExp(r'\b(MF\s*600|OSYSTEL|B50\s*PRO)\b').hasMatch(joined)) {
+    if (RegExp(r'\b(MF\s*600|850\s*PRO|OSYSTEL|B50\s*PRO)\b').hasMatch(joined)) {
       return 'Star Speed 4G';
     }
     if (RegExp(r'\b(MT80\s*PRO|MT80|MF982|MC80|U90|WD680|AX6\s*PRO)\b')
         .hasMatch(joined)) {
       return 'Olax';
     }
-    if (RegExp(r'\b(M60M|S25|M90\s*PRO|M90|S10G|S12|P25|P28|T30|X21|X28|M30S?)\b')
+    if (RegExp(r'\b(M60M|S25A?|M90M|M90\s*PRO|M90|S10G|S12|P25|P28|T30|X21|X28|M30S?)\b')
         .hasMatch(joined)) {
       return 'ZLT';
     }
-    if (RegExp(r'\b(MF293\w*|U10S|U20|MF9\d{2}|MF28\d|MC8\d{2}|MU5\d{3}|ZXHN|H108N|H168N|H267N|F6[0678]\d)\b')
+    if (RegExp(r'\b(MF293\w*|M932N|MF937|U10S\s*PRO|U10S|U20|MF9\d{2}|MF28\d|MC8\d{2}|MU5\d{3}|ZXHN|H108N|H168N|H267N|F6[0678]\d)\b')
         .hasMatch(joined)) {
       return 'ZTE';
     }
-    if (RegExp(r'\b(SAM\s*M50|M50\s*PRO)\b').hasMatch(joined)) {
+    if (RegExp(r'\b(SAM\s*M50|M50\s*PRO|M50)\b').hasMatch(joined)) {
       return 'SAM';
     }
-    if (RegExp(r'\b(M49)\b').hasMatch(joined)) {
+    if (RegExp(r'\b(M49|VORTEX\s*POWER)\b').hasMatch(joined)) {
       return 'Vortex';
     }
     if (RegExp(r'\b(F239)\b').hasMatch(joined)) {

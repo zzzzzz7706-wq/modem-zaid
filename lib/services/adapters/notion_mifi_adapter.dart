@@ -322,51 +322,68 @@ class NotionMifiAdapter implements ModemAdapter {
         }
 
         final ha1 = _md5Hex('$_username:$_realm:$_password');
-        final ha2Protected = _md5Hex('GET:/cgi/protected.cgi');
-        final cnonce = _randomCnonce();
-        final digestRes =
-            _md5Hex('$ha1:$_nonce:00000001:$cnonce:$_qop:$ha2Protected');
+        final digestVariants = [
+          (_md5Hex('GET:/cgi/protected.cgi'), 'MIFI', false),
+          (_md5Hex('GET:/cgi/xml_action.cgi'), 'marvell', true),
+        ];
 
-        _gnCount = 1;
-        final loginPath = '/login.cgi?Action=Digest'
-            '&username=${Uri.encodeComponent(_username)}'
-            '&realm=${Uri.encodeComponent(_realm)}'
-            '&nonce=${Uri.encodeComponent(_nonce)}'
-            '&response=$digestRes'
-            '&qop=${Uri.encodeComponent(_qop)}'
-            '&cnonce=$cnonce'
-            '&temp=MIFI';
+        for (final (ha2, tempTag, includeNc) in digestVariants) {
+          final cnonce = _randomCnonce();
+          final digestRes =
+              _md5Hex('$ha1:$_nonce:00000001:$cnonce:$_qop:$ha2');
 
-        final authRes = await _rawRequest(
-          'GET',
-          loginPath,
-          headers: _headers('GET'),
-        );
+          _gnCount = 1;
+          final loginPath = '/login.cgi?Action=Digest'
+              '&username=${Uri.encodeComponent(_username)}'
+              '&realm=${Uri.encodeComponent(_realm)}'
+              '&nonce=${Uri.encodeComponent(_nonce)}'
+              '&response=$digestRes'
+              '&qop=${Uri.encodeComponent(_qop)}'
+              '&cnonce=$cnonce'
+              '${includeNc ? '&nc=00000001' : ''}'
+              '&temp=$tempTag';
 
-        final sc2 = authRes.headers['set-cookie'];
-        if (sc2 != null && sc2.isNotEmpty) {
-          _cookie = sc2.split(';').first;
-        }
-
-        if (authRes.statusCode == 500 ||
-            authRes.statusCode == 401 ||
-            authRes.fullWireText.contains('HTTP/1.1 500')) {
-          return const LoginOutcome(
-            success: false,
-            wrongCredentials: true,
-            message:
-                'اسم المستخدم أو كلمة المرور غير صحيحة (إذا قمت بتغيير كلمة مرور المودم سابقاً فأدخل الكلمة الجديدة).',
+          final authRes = await _rawRequest(
+            'GET',
+            loginPath,
+            headers: _headers('GET'),
           );
+
+          final sc2 = authRes.headers['set-cookie'];
+          if (sc2 != null && sc2.isNotEmpty) {
+            _cookie = sc2.split(';').first;
+          }
+
+          final rejected = authRes.statusCode == 500 ||
+              authRes.statusCode == 401 ||
+              authRes.fullWireText.contains('HTTP/1.1 500');
+          if (!rejected) {
+            final verify = await _getXmlUnlocked('status1', allowRelogin: false);
+            if (verify != null) {
+              return const LoginOutcome(success: true);
+            }
+          }
+
+          // Re-fetch fresh nonce before trying the second HA2 variant
+          if (tempTag == 'MIFI') {
+            final ch2 = await _rawRequest('GET', '/login.cgi');
+            final www2 = ch2.headers['www-authenticate'] ?? '';
+            for (final m
+                in RegExp(r'(\w+)\s*=\s*"?([^",\s]+)"?').allMatches(www2)) {
+              final k = m.group(1)?.toLowerCase();
+              final v = m.group(2) ?? '';
+              if (k == 'realm') _realm = v;
+              if (k == 'nonce') _nonce = v;
+              if (k == 'qop') _qop = v;
+            }
+          }
         }
 
-        final verify = await _getXmlUnlocked('status1', allowRelogin: false);
-        if (verify != null) {
-          return const LoginOutcome(success: true);
-        }
         return const LoginOutcome(
           success: false,
           wrongCredentials: true,
-          message: 'رفض المودم جلسة الدخول، تأكد من صحة اسم المستخدم وكلمة المرور.',
+          message:
+              'اسم المستخدم أو كلمة المرور غير صحيحة (إذا قمت بتغيير كلمة مرور المودم سابقاً فأدخل الكلمة الجديدة).',
         );
       } else {
         _useBasicFallback = true;

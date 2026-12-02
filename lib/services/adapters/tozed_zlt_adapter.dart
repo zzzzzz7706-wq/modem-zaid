@@ -144,7 +144,9 @@ class TozedZltAdapter implements ModemAdapter {
         100,
         method: 'POST',
         extra: {
+          'cmdId': 'LOGIN',
           'username': _username,
+          'tz_account': _username,
           'passwd': enc,
           'password': enc,
           'sessionId': '',
@@ -154,20 +156,27 @@ class TozedZltAdapter implements ModemAdapter {
       reached = true;
       final flat = _flattenData(resp);
       final sid = _pickStr(flat, ['sessionId', 'session_id', 'token', 'sid']);
-      final okFlag = resp['success'] == true ||
-          resp['result'] == 0 ||
-          resp['result'] == '0' ||
-          resp['status'] == 'ok' ||
-          (resp['message'] ?? '').toString().toUpperCase() == 'OK';
+      final failFlag = resp['success'] == false ||
+          resp['result'] == 1 ||
+          resp['result'] == '1' ||
+          resp['result'] == -1 ||
+          (resp['error'] ?? '').toString().isNotEmpty;
+      final okFlag = !failFlag &&
+          (resp['success'] == true ||
+              resp['result'] == 0 ||
+              resp['result'] == '0' ||
+              resp['status'] == 'ok' ||
+              (resp['message'] ?? '').toString().toUpperCase() == 'OK');
       if (sid.isNotEmpty) {
         _sessionId = sid;
         return const LoginOutcome(success: true);
       }
-      if (okFlag && _cookie.isNotEmpty) {
-        return const LoginOutcome(success: true);
-      }
       if (okFlag) {
-        return const LoginOutcome(success: true);
+        // Verify the session actually reads modem telemetry (strict real login)
+        final check = await _call(1) ?? await _call(16);
+        if (check != null && _flattenData(check).length > 1) {
+          return const LoginOutcome(success: true);
+        }
       }
     }
 
@@ -210,8 +219,8 @@ class TozedZltAdapter implements ModemAdapter {
       merged.addAll(_flattenData(r));
     }
 
-    // Fallback secondary command IDs used by some lua.cgi firmwares
-    if (_pickStr(merged, ['SSID', 'ssid', 'wifi_ssid']).isEmpty) {
+    // Fallback secondary command IDs used by some lua.cgi / ZLT S25a / M90 Pro firmwares
+    if (_pickStr(merged, ['SSID', 'ssid', 'wifi_ssid', 'SSID1']).isEmpty) {
       final w2 = await _call(102);
       merged.addAll(_flattenData(w2));
     }
@@ -222,10 +231,11 @@ class TozedZltAdapter implements ModemAdapter {
       'model',
       'board_type',
       'product_name',
+      'tz_device_model',
     ]);
-    final imei = _pickStr(merged, ['imei', 'IMEI', 'modem_imei']);
-    final iccid = _pickStr(merged, ['iccid', 'ICCID', 'sim_iccid']);
-    final imsi = _pickStr(merged, ['imsi', 'IMSI', 'sim_imsi']);
+    final imei = _pickStr(merged, ['imei', 'IMEI', 'modem_imei', 'tz_imei']);
+    final iccid = _pickStr(merged, ['iccid', 'ICCID', 'sim_iccid', 'tz_iccid']);
+    final imsi = _pickStr(merged, ['imsi', 'IMSI', 'sim_imsi', 'tz_imsi']);
     final msisdn = ModemStatus.extractFirstValidNumber(
       [
         _pickStr(merged, ['msisdn', 'MSISDN', 'phone_number', 'mdn', 'sim_num']),
@@ -257,7 +267,9 @@ class TozedZltAdapter implements ModemAdapter {
 
     final batRaw = _pickStr(merged, ['battery_percent', 'battery_pers', 'bat_cap', 'battery']);
     final hasBat = batRaw.isNotEmpty;
-    final batPct = hasBat ? (int.tryParse(batRaw.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0).clamp(0, 100) : 0;
+    final batPct = hasBat
+        ? (int.tryParse(batRaw.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0).clamp(0, 100)
+        : 0;
     final charging = _pickStr(merged, ['battery_charging', 'chg_state', 'charging']) == '1';
 
     final rxBytes = _pickInt(merged, ['rx_bytes', 'realtime_rx_bytes', 'total_rx_bytes']);
@@ -271,7 +283,8 @@ class TozedZltAdapter implements ModemAdapter {
     );
 
     final ssid = _pickStr(merged, ['ssid', 'SSID', 'wifi_ssid', 'SSID1']);
-    final wifiPass = _pickStr(merged, ['key', 'wifi_password', 'passwd_2g', 'wpa_key', 'passphrase']);
+    final wifiPass = _pickStr(
+        merged, ['key', 'wifi_password', 'passwd_2g', 'wpa_key', 'passphrase']);
     final hiddenStr = _pickStr(merged, ['hide_ssid', 'broadcast', 'wifi_hide']);
     final isHidden = hiddenStr == '1' || hiddenStr.toLowerCase() == 'true';
     final maxClients = _pickInt(merged, ['max_clients', 'max_sta', 'wifi_max_num'], 16);
@@ -281,7 +294,6 @@ class TozedZltAdapter implements ModemAdapter {
     final fw = _pickStr(merged, ['fw_version', 'software_version', 'sw_version', 'version']);
     final hw = _pickStr(merged, ['hw_version', 'hardware_version']);
 
-    // Connected devices extraction
     final devices = <ConnectedDevice>[];
     final rawDevList = merged['device_list'] ??
         merged['sta_list'] ??
@@ -292,13 +304,15 @@ class TozedZltAdapter implements ModemAdapter {
       for (var i = 0; i < rawDevList.length; i++) {
         final item = rawDevList[i];
         if (item is Map) {
-          final ip = (item['ip'] ?? item['ip_addr'] ?? item['ipAddress'] ?? '').toString();
+          final ip =
+              (item['ip'] ?? item['ip_addr'] ?? item['ipAddress'] ?? '').toString();
           final dMac = (item['mac'] ?? item['mac_addr'] ?? item['macAddress'] ?? '')
               .toString()
               .toUpperCase();
-          final name = (item['hostname'] ?? item['name'] ?? item['device_name'] ?? 'جهاز متصل')
-              .toString()
-              .trim();
+          final name =
+              (item['hostname'] ?? item['name'] ?? item['device_name'] ?? 'جهاز متصل')
+                  .toString()
+                  .trim();
           devices.add(
             ConnectedDevice(
               index: i,
@@ -314,7 +328,10 @@ class TozedZltAdapter implements ModemAdapter {
 
     final formattedBand = bandRaw.isEmpty
         ? ''
-        : (bandRaw.toUpperCase().startsWith('B') ? bandRaw.toUpperCase() : 'B$bandRaw');
+        : (bandRaw.toUpperCase().startsWith('B')
+            ? bandRaw.toUpperCase()
+            : 'B$bandRaw');
+    final hasWifiInfo = ssid.isNotEmpty || results[2] != null;
 
     return ModemStatus(
       hasBattery: hasBat,
@@ -358,20 +375,23 @@ class TozedZltAdapter implements ModemAdapter {
       adminUsername: _username,
       adminPassword: _password,
       devices: devices,
-      supportedBands: const ['B1', 'B3', 'B5', 'B7', 'B8', 'B20', 'B28', 'B38', 'B40', 'B41'],
+      supportedBands: const [
+        'B1', 'B3', 'B5', 'B7', 'B8', 'B20', 'B28', 'B38', 'B40', 'B41'
+      ],
       capabilities: ModemCapabilities(
         hasBattery: hasBat,
         hasSignalMetrics: rsrpStr.isNotEmpty || sigBars > 0,
         hasBandLock: true,
-        hasSpeedLimit: false,
-        hasWifiEdit: true,
-        hasMaxClients: true,
-        hasHideSsid: true,
+        hasSpeedLimit: merged.containsKey('qos_enable') ||
+            merged.containsKey('speed_limit_enable'),
+        hasWifiEdit: hasWifiInfo,
+        hasMaxClients: hasWifiInfo,
+        hasHideSsid: hasWifiInfo,
         hasLcdQrToggle: false,
         hasDeviceBlock: true,
         hasDeviceRename: false,
         hasReboot: true,
-        hasPowerOff: false,
+        hasPowerOff: hasBat,
         hasAdminPassword: true,
         hasSms: true,
       ),
@@ -435,8 +455,19 @@ class TozedZltAdapter implements ModemAdapter {
     required bool enabled,
     required int downloadMbps,
     required int uploadMbps,
-  }) async =>
-      false;
+  }) async {
+    final resp = await _call(
+      109,
+      method: 'POST',
+      extra: {
+        'qos_enable': enabled ? '1' : '0',
+        'speed_limit_enable': enabled ? '1' : '0',
+        'dl_rate': downloadMbps * 1024,
+        'ul_rate': uploadMbps * 1024,
+      },
+    );
+    return resp != null && (resp['success'] == true || resp['result'] == 0);
+  }
 
   @override
   Future<bool> blockMacAddress(String macAddress) async {
@@ -470,7 +501,9 @@ class TozedZltAdapter implements ModemAdapter {
     required ConnectedDevice device,
     required bool block,
   }) =>
-      block ? blockMacAddress(device.macAddress) : unblockMacAddress(device.macAddress);
+      block
+          ? blockMacAddress(device.macAddress)
+          : unblockMacAddress(device.macAddress);
 
   @override
   Future<bool> renameDevice({
@@ -512,28 +545,38 @@ class TozedZltAdapter implements ModemAdapter {
   }
 
   @override
-  Future<bool> powerOffModem() async => false;
+  Future<bool> powerOffModem() async {
+    final resp =
+        await _call(110, method: 'POST', extra: {'action': 'poweroff'});
+    return resp != null && (resp['success'] == true || resp['result'] == 0);
+  }
 
   @override
   Future<List<SmsMessage>> fetchSmsInbox() async {
-    final resp = await _call(20, method: 'GET');
-    final raw = resp?['data'] ?? resp?['sms_list'];
-    if (raw is! List) return [];
-    final list = <SmsMessage>[];
-    for (var i = 0; i < raw.length; i++) {
-      final item = raw[i];
-      if (item is Map) {
-        list.add(
-          SmsMessage(
-            id: (item['id'] ?? '$i').toString(),
-            sender: (item['number'] ?? item['sender'] ?? 'غير معروف').toString(),
-            content: (item['content'] ?? item['message'] ?? '').toString(),
-            timestamp: (item['date'] ?? item['time'] ?? '').toString(),
-            isUnread: (item['status'] ?? '').toString() == '0',
-          ),
-        );
+    for (final cmd in [20, 11, 108]) {
+      final resp = await _call(cmd, extra: {'page': 1, 'pageSize': 20});
+      final flat = _flattenData(resp);
+      final list = flat['sms_list'] ?? flat['messages'] ?? resp?['data'];
+      if (list is List && list.isNotEmpty) {
+        return [
+          for (var i = 0; i < list.length; i++)
+            if (list[i] is Map)
+              SmsMessage(
+                id: (list[i]['id'] ?? '$i').toString(),
+                sender:
+                    (list[i]['number'] ?? list[i]['sender'] ?? 'غير معروف')
+                        .toString(),
+                content:
+                    (list[i]['content'] ?? list[i]['message'] ?? list[i]['body'] ?? '')
+                        .toString(),
+                timestamp:
+                    (list[i]['date'] ?? list[i]['time'] ?? '').toString(),
+                isUnread: (list[i]['status'] ?? '').toString() == '0' ||
+                    (list[i]['unread'] ?? false) == true,
+              ),
+        ];
       }
     }
-    return list;
+    return [];
   }
 }

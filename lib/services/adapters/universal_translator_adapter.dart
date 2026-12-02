@@ -394,11 +394,111 @@ class UniversalTranslatorAdapter implements ModemAdapter {
         }
       } catch (_) {}
 
+      // 1d. Check Huawei EMUI JSON REST (/api/system/user_login_nonce + user_login_proof)
+      try {
+        final cNonceBytes = List<int>.generate(
+            32, (i) => (DateTime.now().microsecondsSinceEpoch + i * 37) & 0xff);
+        final cNonce = cNonceBytes
+            .map((b) => b.toRadixString(16).padLeft(2, '0'))
+            .join();
+        final nonceRes = await _client
+            .post(
+              Uri.parse('$_baseUrl/api/system/user_login_nonce'),
+              headers: {..._headers, 'Content-Type': 'application/json'},
+              body: jsonEncode({
+                'data': {'username': _username, 'firstnonce': cNonce},
+              }),
+            )
+            .timeout(const Duration(seconds: 3));
+        final nonceText =
+            utf8.decode(nonceRes.bodyBytes, allowMalformed: true).trim();
+        if (nonceRes.statusCode == 200 &&
+            nonceText.startsWith('{') &&
+            nonceText.contains('servernonce')) {
+          final scEmui = nonceRes.headers['set-cookie'];
+          if (scEmui != null && scEmui.isNotEmpty) {
+            _cookie = scEmui.split(';').first;
+          }
+          final nMap = jsonDecode(nonceText) as Map<String, dynamic>;
+          final saltHex = (nMap['salt'] ?? '').toString().trim();
+          final sNonce = (nMap['servernonce'] ?? '').toString().trim();
+          final iter =
+              (int.tryParse((nMap['iterations'] ?? '100').toString()) ?? 100)
+                  .clamp(1, 20000);
+          final csrf =
+              (nMap['csrf_token'] ?? nMap['csrf_param'] ?? '').toString();
+          if (saltHex.isNotEmpty && sNonce.isNotEmpty) {
+            final saltBytes = <int>[
+              for (var i = 0; i + 1 < saltHex.length; i += 2)
+                int.parse(saltHex.substring(i, i + 2), radix: 16),
+            ];
+            final hmacPwd = Hmac(sha256, utf8.encode(_password));
+            var u = hmacPwd.convert([...saltBytes, 0, 0, 0, 1]).bytes;
+            final salted = List<int>.from(u);
+            for (var i = 1; i < iter; i++) {
+              u = hmacPwd.convert(u).bytes;
+              for (var j = 0; j < salted.length; j++) {
+                salted[j] ^= u[j];
+              }
+            }
+            final clientKey =
+                Hmac(sha256, utf8.encode('Client Key')).convert(salted).bytes;
+            final storedKey = sha256.convert(clientKey).bytes;
+            final authMsg = utf8.encode('$cNonce,$sNonce,$sNonce');
+            final sig = Hmac(sha256, authMsg).convert(storedKey).bytes;
+            final proofHex = [
+              for (var i = 0; i < clientKey.length; i++)
+                (clientKey[i] ^ sig[i]).toRadixString(16).padLeft(2, '0'),
+            ].join();
+            final proofRes = await _client
+                .post(
+                  Uri.parse('$_baseUrl/api/system/user_login_proof'),
+                  headers: {
+                    ..._headers,
+                    'Content-Type': 'application/json',
+                    if (csrf.isNotEmpty) '_ResponseSource': 'Broswer',
+                  },
+                  body: jsonEncode({
+                    'csrf': {'csrf_param': '', 'csrf_token': csrf},
+                    'data': {'clientproof': proofHex, 'finalnonce': sNonce},
+                  }),
+                )
+                .timeout(const Duration(seconds: 4));
+            final pText =
+                utf8.decode(proofRes.bodyBytes, allowMalformed: true).trim();
+            final scProof = proofRes.headers['set-cookie'];
+            if (scProof != null && scProof.isNotEmpty) {
+              _cookie = scProof.split(';').first;
+            }
+            if (pText.contains('"err":0') || pText.contains('"errcode":0')) {
+              return const LoginOutcome(success: true);
+            }
+            return const LoginOutcome(
+              success: false,
+              wrongCredentials: true,
+              message: 'كلمة المرور غير صحيحة.',
+            );
+          }
+        }
+      } catch (_) {}
+
       final res = await _client
           .get(Uri.parse('$_baseUrl/'))
-          .timeout(const Duration(seconds: 5));
+          .timeout(const Duration(seconds: 4));
       final sc = res.headers['set-cookie'];
       if (sc != null && sc.isNotEmpty) _cookie = sc.split(';').first;
+      final initialHtml = utf8.decode(res.bodyBytes, allowMalformed: true);
+      final initialLower = initialHtml.toLowerCase();
+
+      // Block captive Wi-Fi voucher portals ("شبكات الكروت / هوتسبوت") explicitly
+      if (_looksLikeVoucherPortal(initialLower)) {
+        return const LoginOutcome(
+          success: false,
+          wrongCredentials: false,
+          message:
+              'هذه شبكة كروت واي فاي (هوتسبوت) وليست واجهة إعدادات مودم. اتصل بشبكة المودم مباشرة.',
+        );
+      }
 
       final www = res.headers['www-authenticate'] ?? '';
       if (www.toLowerCase().contains('digest')) {
@@ -406,7 +506,7 @@ class UniversalTranslatorAdapter implements ModemAdapter {
         final check = await _client
             .get(Uri.parse('$_baseUrl/'), headers: _headers)
             .timeout(const Duration(seconds: 4));
-        if (check.statusCode < 400) {
+        if (check.statusCode >= 200 && check.statusCode < 400) {
           return const LoginOutcome(success: true);
         }
         return const LoginOutcome(
@@ -422,9 +522,10 @@ class UniversalTranslatorAdapter implements ModemAdapter {
         final check = await _client
             .get(Uri.parse('$_baseUrl/'), headers: _headers)
             .timeout(const Duration(seconds: 4));
-        if (check.statusCode < 400) {
+        if (check.statusCode >= 200 && check.statusCode < 400) {
           return const LoginOutcome(success: true);
         }
+        _authHeader = '';
         return const LoginOutcome(
           success: false,
           wrongCredentials: true,
@@ -450,16 +551,14 @@ class UniversalTranslatorAdapter implements ModemAdapter {
               )
               .timeout(const Duration(seconds: 4));
           final cookie = r.headers['set-cookie'];
+          final bodyText = utf8.decode(r.bodyBytes, allowMalformed: true);
           if (cookie != null && cookie.isNotEmpty) {
             _cookie = cookie.split(';').first;
-            return const LoginOutcome(success: true);
           }
-          final bLow = utf8.decode(r.bodyBytes, allowMalformed: true).toLowerCase();
-          if (r.statusCode < 400 &&
-              !bLow.contains('invalid') &&
-              !bLow.contains('wrong') &&
-              !bLow.contains('incorrect')) {
-            return const LoginOutcome(success: true);
+          if (_isRealLoginSuccess(r.statusCode, bodyText, cookie)) {
+            if (await _verifyAuthenticatedSession()) {
+              return const LoginOutcome(success: true);
+            }
           }
         } catch (_) {}
       }
@@ -470,31 +569,16 @@ class UniversalTranslatorAdapter implements ModemAdapter {
 
       final loginCandidates = <Map<String, dynamic>>[
         {
-          'path': '/cgi-bin/http.cgi',
-          'json': true,
-          'body': {
-            'cmd': 100,
-            'cmdId': 'LOGIN',
-            'method': 'POST',
-            'username': _username,
-            'password': _password,
-            'passwd': passSha256,
-          },
-        },
-        {
-          'path': '/cgi-bin/lua.cgi',
-          'json': true,
-          'body': {
-            'cmd': 100,
-            'method': 'POST',
-            'username': _username,
-            'passwd': _password,
-            'password': passSha256,
-          },
+          'path': '/cgi-bin/luci',
+          'body': {'luci_username': _username, 'luci_password': _password},
         },
         {
           'path': '/login/Auth',
           'body': {'username': _username, 'password': passB64},
+        },
+        {
+          'path': '/login/Auth',
+          'body': {'password': passB64},
         },
         {
           'path': '/index/login.cgi',
@@ -503,18 +587,6 @@ class UniversalTranslatorAdapter implements ModemAdapter {
             'Password': passB64,
             'pass': passSha256,
           },
-        },
-        {
-          'path': '/cgi-bin/luci',
-          'body': {'luci_username': _username, 'luci_password': _password},
-        },
-        {
-          'path': '/login/Auth',
-          'body': {'password': passB64},
-        },
-        {
-          'path': '/goform/login',
-          'body': {'password': passB64},
         },
         {
           'path': '/goform/login',
@@ -533,11 +605,6 @@ class UniversalTranslatorAdapter implements ModemAdapter {
           'json': true,
           'body': {'username': _username, 'password': _password, 'pwd': passMd5},
         },
-        {
-          'path': '/api/login',
-          'json': true,
-          'body': {'password': _password, 'pwd': passMd5},
-        },
       ];
 
       for (final cand in loginCandidates) {
@@ -553,28 +620,36 @@ class UniversalTranslatorAdapter implements ModemAdapter {
                 },
                 body: isJson ? jsonEncode(cand['body']) : cand['body'],
               )
-              .timeout(const Duration(seconds: 3));
+              .timeout(const Duration(seconds: 2));
           final cookie = r.headers['set-cookie'];
+          final bodyText = utf8.decode(r.bodyBytes, allowMalformed: true);
           if (cookie != null && cookie.isNotEmpty) {
             _cookie = cookie.split(';').first;
-            return const LoginOutcome(success: true);
           }
-          final bodyLow = r.body.toLowerCase();
-          if (r.statusCode == 200 &&
-              r.body.isNotEmpty &&
-              !bodyLow.contains('404') &&
-              !bodyLow.contains('not found') &&
-              !bodyLow.contains('error') &&
-              !bodyLow.contains('invalid') &&
-              !bodyLow.contains('wrong') &&
-              !bodyLow.contains('fail')) {
-            return const LoginOutcome(success: true);
+          if (_isRealLoginSuccess(r.statusCode, bodyText, cookie)) {
+            if (await _verifyAuthenticatedSession()) {
+              return const LoginOutcome(success: true);
+            }
           }
         } catch (_) {}
       }
 
-      _authHeader = 'Basic ${base64Encode(utf8.encode('$_username:$_password'))}';
-      return LoginOutcome(success: res.statusCode < 500);
+      // Strict check: NEVER blindly enter the dashboard on unverified pages!
+      // Only allow no-auth entry if root page has NO password input AND exposes real modem telemetry.
+      final hasLoginInput =
+          RegExp(r'type\s*=\s*["\x27]?password', caseSensitive: false)
+              .hasMatch(initialHtml);
+      if (!hasLoginInput && await _hasVerifiableModemTelemetry()) {
+        return const LoginOutcome(success: true);
+      }
+
+      return LoginOutcome(
+        success: false,
+        wrongCredentials: hasLoginInput || (prof?.hasFormLogin ?? false),
+        message: hasLoginInput || (prof?.hasFormLogin ?? false)
+            ? 'اسم المستخدم أو كلمة المرور غير صحيحة.'
+            : 'تعذر التحقق من جلسة الدخول الحقيقية لهذا الجهاز ($gatewayIp). تأكد أنك متصل بمودم مدعوم وببيانات صحيحة.',
+      );
     } catch (_) {
       return LoginOutcome(
         success: false,
@@ -582,6 +657,135 @@ class UniversalTranslatorAdapter implements ModemAdapter {
         message: 'تعذر الوصول إلى المودم ($gatewayIp).',
       );
     }
+  }
+
+  static bool _looksLikeVoucherPortal(String lowerHtml) {
+    if (lowerHtml.contains('chap-id') && lowerHtml.contains('chap-challenge')) {
+      return true;
+    }
+    if (lowerHtml.contains(r'$(link-login-only)') ||
+        lowerHtml.contains('mikrotik') && lowerHtml.contains('hotspot')) {
+      return true;
+    }
+    const markers = [
+      'رقم الكرت',
+      'ادخل رقم الكرت',
+      'كرت الشبكة',
+      'بطاقة الانترنت',
+      'wifidog',
+      'chillispot',
+      'coova',
+      'nodogsplash',
+    ];
+    for (final m in markers) {
+      if (lowerHtml.contains(m)) return true;
+    }
+    return false;
+  }
+
+  /// Checks that a POST login response represents a genuine authentication grant
+  /// rather than a 200 OK re-rendered login form or error page.
+  static bool _isRealLoginSuccess(
+      int statusCode, String body, String? setCookie) {
+    if (statusCode >= 400 || statusCode <= 0) return false;
+    final lower = body.toLowerCase().trim();
+    if (_looksLikeVoucherPortal(lower)) return false;
+    // If HTML still renders a password input box, login definitely did NOT succeed!
+    if (RegExp(r'type\s*=\s*["\x27]?password', caseSensitive: false)
+        .hasMatch(body)) {
+      return false;
+    }
+    const errTokens = [
+      'invalid',
+      'wrong',
+      'incorrect',
+      'fail',
+      'error',
+      'unauthorized',
+      'denied',
+      '404',
+      'not found',
+      'غير صحيح',
+      'خاطئ',
+      'خطأ',
+    ];
+    for (final e in errTokens) {
+      if (lower.contains(e)) return false;
+    }
+    // Explicit JSON success indicator
+    if (lower.startsWith('{')) {
+      if (lower.contains('"result":0') ||
+          lower.contains('"result":"0"') ||
+          lower.contains('"success":true') ||
+          lower.contains('"err":0') ||
+          lower.contains('"status":"ok"') ||
+          lower.contains('"token"')) {
+        return true;
+      }
+    }
+    // Session cookie issued (e.g. LuCI sysauth, GoAhead session, Boa session)
+    if (setCookie != null &&
+        setCookie.isNotEmpty &&
+        !setCookie.toLowerCase().contains('deleted') &&
+        !setCookie.contains('=;')) {
+      return true;
+    }
+    // Redirect to authenticated dashboard page (302 -> /index.html or /main.html, NOT /login)
+    if (statusCode >= 300 && statusCode < 400) {
+      return true;
+    }
+    return false;
+  }
+
+  Future<bool> _verifyAuthenticatedSession() async {
+    try {
+      final r = await _client
+          .get(Uri.parse('$_baseUrl/'), headers: _headers)
+          .timeout(const Duration(seconds: 3));
+      final body = utf8.decode(r.bodyBytes, allowMalformed: true);
+      if (_looksLikeVoucherPortal(body.toLowerCase())) return false;
+      // If `/` with our session cookie no longer renders a password input or exposes telemetry, session is real
+      final stillLogin =
+          RegExp(r'type\s*=\s*["\x27]?password', caseSensitive: false)
+              .hasMatch(body);
+      if (!stillLogin && r.statusCode >= 200 && r.statusCode < 400) {
+        return true;
+      }
+      return await _hasVerifiableModemTelemetry();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> _hasVerifiableModemTelemetry() async {
+    const probes = [
+      '/srv/status',
+      '/api/system/deviceinfo',
+      '/status.json',
+      '/api/status',
+      '/goform/getStatus',
+      '/status.xml',
+    ];
+    final results = await Future.wait(
+      probes.map((ep) async {
+        try {
+          final r = await _client
+              .get(Uri.parse('$_baseUrl$ep'), headers: _headers)
+              .timeout(const Duration(milliseconds: 1500));
+          if (r.statusCode == 200 && r.bodyBytes.isNotEmpty) {
+            final t = utf8.decode(r.bodyBytes, allowMalformed: true);
+            if (!t.toLowerCase().contains('<html') &&
+                RegExp(r'(?:imei|iccid|rsrp|sinr|ssid|wan_ip|statusData|DeviceName)',
+                        caseSensitive: false)
+                    .hasMatch(t)) {
+              return true;
+            }
+          }
+        } catch (_) {}
+        return false;
+      }),
+    );
+    return results.any((ok) => ok);
   }
 
   @override
@@ -618,11 +822,18 @@ class UniversalTranslatorAdapter implements ModemAdapter {
   }
 
   Future<ModemStatus> _fetchJrdStatus() async {
-    final infoRes = await _jrdCall('GetSystemInfo');
-    final statusRes = await _jrdCall('GetSystemStatus');
-    final simRes = await _jrdCall('GetSimStatus');
-    final wlanRes = await _jrdCall('GetWlanSettings');
-    final devRes = await _jrdCall('GetConnectedDeviceList');
+    final jrdBatch = await Future.wait([
+      _jrdCall('GetSystemInfo'),
+      _jrdCall('GetSystemStatus'),
+      _jrdCall('GetSimStatus'),
+      _jrdCall('GetWlanSettings'),
+      _jrdCall('GetConnectedDeviceList'),
+    ]);
+    final infoRes = jrdBatch[0];
+    final statusRes = jrdBatch[1];
+    final simRes = jrdBatch[2];
+    final wlanRes = jrdBatch[3];
+    final devRes = jrdBatch[4];
 
     if (infoRes == null && statusRes == null) {
       throw SocketException('انقطع الاتصال بالمودم ($gatewayIp)');
@@ -701,8 +912,9 @@ class UniversalTranslatorAdapter implements ModemAdapter {
       hardwareVersion: (info['HwVersion'] ?? '-').toString(),
       ssid: ssid,
       wifiPassword: wifiKey,
-      connectedDevicesCount:
-          devices.isNotEmpty ? devices.length : (int.tryParse((st['TotalConnNum'] ?? '0').toString()) ?? 0),
+      connectedDevicesCount: devices.isNotEmpty
+          ? devices.length
+          : (int.tryParse((st['TotalConnNum'] ?? '0').toString()) ?? 0),
       adminUsername: _username,
       adminPassword: _password,
       devices: devices,
@@ -726,10 +938,16 @@ class UniversalTranslatorAdapter implements ModemAdapter {
   }
 
   Future<ModemStatus> _fetchQcmapStatus() async {
-    final wwan = await _qcmapCall('GetWWANSTATS', {'family': '4'});
-    final lan = await _qcmapCall('GetLANConfig');
-    final wlan = await _qcmapCall('GetWLANStatus');
-    final clients = await _qcmapCall('GetConnectedDevices');
+    final qBatch = await Future.wait([
+      _qcmapCall('GetWWANSTATS', {'family': '4'}),
+      _qcmapCall('GetLANConfig'),
+      _qcmapCall('GetWLANStatus'),
+      _qcmapCall('GetConnectedDevices'),
+    ]);
+    final wwan = qBatch[0];
+    final lan = qBatch[1];
+    final wlan = qBatch[2];
+    final clients = qBatch[3];
 
     if (wwan == null && lan == null && wlan == null) {
       throw SocketException('انقطع الاتصال بالمودم ($gatewayIp)');
@@ -796,8 +1014,12 @@ class UniversalTranslatorAdapter implements ModemAdapter {
   }
 
   Future<ModemStatus> _fetchUbusStatus() async {
-    final board = await _ubusCall('system', 'board');
-    final info = await _ubusCall('system', 'info');
+    final uBatch = await Future.wait([
+      _ubusCall('system', 'board'),
+      _ubusCall('system', 'info'),
+    ]);
+    final board = uBatch[0];
+    final info = uBatch[1];
     if (board == null && info == null) {
       throw SocketException('انقطع الاتصال بالراوتر ($gatewayIp)');
     }
@@ -859,43 +1081,52 @@ class UniversalTranslatorAdapter implements ModemAdapter {
       '/cgi-bin/status',
       '/status.xml',
       '/main.html',
-    }.take(14).toList();
+    }.take(10).toList();
 
     final combinedBuffer = StringBuffer();
     final translatedExtras = <String, String>{};
     bool anyReached = false;
 
-    for (final ep in endpoints) {
-      try {
-        final r = await _client
-            .get(Uri.parse('$_baseUrl$ep'), headers: _headers)
-            .timeout(const Duration(seconds: 2));
-        if (r.statusCode > 0 && r.statusCode < 500) {
-          anyReached = true;
+    final fetched = await Future.wait(
+      endpoints.map((ep) async {
+        try {
+          final r = await _client
+              .get(Uri.parse('$_baseUrl$ep'), headers: _headers)
+              .timeout(const Duration(milliseconds: 1800));
+          return r;
+        } catch (_) {
+          return null;
         }
-        if (r.statusCode >= 200 && r.statusCode < 400 && r.bodyBytes.isNotEmpty) {
-          final text = utf8.decode(r.bodyBytes, allowMalformed: true);
-          combinedBuffer.writeln(text);
+      }),
+    );
 
-          if (text.trim().startsWith('{')) {
-            try {
-              final map = jsonDecode(text) as Map<String, dynamic>;
-              final inner = map['statusData'] is Map
-                  ? (map['statusData'] as Map).cast<String, dynamic>()
-                  : map;
-              inner.forEach((k, v) {
-                if (v != null && (v is String || v is num || v is bool)) {
-                  final valStr = v.toString().trim();
-                  if (valStr.isNotEmpty && valStr.length < 48) {
-                    final arLabel = _translateKey(k);
-                    translatedExtras[arLabel] = valStr;
-                  }
+    for (final r in fetched) {
+      if (r == null) continue;
+      if (r.statusCode > 0 && r.statusCode < 500) {
+        anyReached = true;
+      }
+      if (r.statusCode >= 200 && r.statusCode < 400 && r.bodyBytes.isNotEmpty) {
+        final text = utf8.decode(r.bodyBytes, allowMalformed: true);
+        combinedBuffer.writeln(text);
+
+        if (text.trim().startsWith('{')) {
+          try {
+            final map = jsonDecode(text) as Map<String, dynamic>;
+            final inner = map['statusData'] is Map
+                ? (map['statusData'] as Map).cast<String, dynamic>()
+                : map;
+            inner.forEach((k, v) {
+              if (v != null && (v is String || v is num || v is bool)) {
+                final valStr = v.toString().trim();
+                if (valStr.isNotEmpty && valStr.length < 48) {
+                  final arLabel = _translateKey(k);
+                  translatedExtras[arLabel] = valStr;
                 }
-              });
-            } catch (_) {}
-          }
+              }
+            });
+          } catch (_) {}
         }
-      } catch (_) {}
+      }
     }
 
     if (!anyReached) {

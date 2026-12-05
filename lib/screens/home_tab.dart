@@ -152,10 +152,16 @@ class HomeTab extends StatelessWidget {
     switch (id) {
       case 'wifi':
         return cap.hasWifiEdit;
+      case 'mobile_data':
+        return cap.hasCellularSwitch;
       case 'reboot':
         return cap.hasReboot;
       case 'speed':
         return cap.hasSpeedLimit;
+      case 'apn':
+        return cap.hasApnSettings;
+      case 'clear_traffic':
+        return cap.hasTrafficClear;
       case 'admin_pass':
         return cap.hasAdminPassword;
       case 'devices':
@@ -171,6 +177,81 @@ class HomeTab extends StatelessWidget {
       default:
         return false;
     }
+  }
+
+  Widget _buildCellularDataBanner(
+      BuildContext context, ModemStatus s, dynamic p) {
+    final connected = s.wanConnected;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: p.bgCard,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: connected
+              ? p.success.withOpacity(0.45)
+              : p.borderSubtle.withOpacity(0.75),
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: (connected ? p.success : p.textSecondary).withOpacity(0.14),
+            ),
+            child: Icon(
+              connected
+                  ? Icons.swap_vert_circle_rounded
+                  : Icons.portable_wifi_off_rounded,
+              color: connected ? p.success : p.textSecondary,
+              size: 22,
+            ),
+          ),
+          const SizedBox(width: 11),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  connected ? 'اتصال بيانات الإنترنت: متصل' : 'بيانات الإنترنت: متوقف',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: p.textPrimary,
+                  ),
+                ),
+                Text(
+                  [
+                    if (s.networkType.isNotEmpty) s.networkType,
+                    if (s.band.isNotEmpty) s.band,
+                    if (s.rxRateBps > 0 || s.txRateBps > 0)
+                      '↓ ${ModemStatus.formatSpeed(s.rxRateBps)}  ↑ ${ModemStatus.formatSpeed(s.txRateBps)}'
+                    else if (s.apnName.isNotEmpty)
+                      'APN: ${s.apnName}',
+                  ].join(' • '),
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: p.textSecondary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Switch(
+            value: connected,
+            activeColor: p.success,
+            onChanged: controller.isBusyAction
+                ? null
+                : (val) => controller.toggleMobileData(val),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -216,6 +297,9 @@ class HomeTab extends StatelessWidget {
         children: [
           // Hero Banner: اسم المودم + فحص الرصيد (ورقم المودم إن توفر فعلياً)
           _buildModemHeroBanner(context, s, p),
+
+          // Live Cellular Connection Switch (اتصال الشبكة ON/OFF)
+          if (cap.hasCellularSwitch) _buildCellularDataBanner(context, s, p),
 
           // Adaptive Real Metric Cards (only supported sections appear)
           ...cardRows,
@@ -638,6 +722,14 @@ class HomeTab extends StatelessWidget {
         color = p.info;
         onTap = () => showWifiQuickModal(context, controller);
         break;
+      case 'mobile_data':
+        final conn = controller.status.wanConnected;
+        icon = conn
+            ? Icons.swap_vert_circle_rounded
+            : Icons.portable_wifi_off_rounded;
+        color = conn ? p.success : p.textSecondary;
+        onTap = () => controller.toggleMobileData(!conn);
+        break;
       case 'reboot':
         icon = Icons.restart_alt_rounded;
         color = p.warning;
@@ -647,6 +739,29 @@ class HomeTab extends StatelessWidget {
         icon = Icons.speed_rounded;
         color = p.success;
         onTap = () => showSpeedLimitModal(context, controller);
+        break;
+      case 'apn':
+        icon = Icons.hub_outlined;
+        color = const Color(0xFF06B6D4);
+        onTap = () => showApnConfigModal(context, controller);
+        break;
+      case 'clear_traffic':
+        icon = Icons.cleaning_services_rounded;
+        color = const Color(0xFFA855F7);
+        onTap = () async {
+          final ok = await controller.clearTrafficCounter();
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  ok
+                      ? 'تم تصفير عداد إحصائيات البيانات في المودم'
+                      : 'تعذر تصفير عداد البيانات',
+                ),
+              ),
+            );
+          }
+        };
         break;
       case 'admin_pass':
         icon = Icons.lock_person_rounded;

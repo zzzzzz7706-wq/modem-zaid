@@ -45,111 +45,174 @@ class _MainShellState extends State<MainShell> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
       ),
       builder: (ctx) {
-        return FutureBuilder<List<SmsMessage>>(
-          future: widget.controller.loadSmsInbox(),
-          builder: (ctx, snap) {
-            final msgs = snap.data ?? [];
-            return DraggableScrollableSheet(
-              expand: false,
-              initialChildSize: 0.55,
-              maxChildSize: 0.85,
-              builder: (ctx, scrollCtrl) {
-                return Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        int reloadTick = 0;
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            final canSend = widget.controller.status.capabilities.hasSmsSend;
+            return FutureBuilder<List<SmsMessage>>(
+              key: ValueKey(reloadTick),
+              future: widget.controller.loadSmsInbox(),
+              builder: (ctx, snap) {
+                final msgs = snap.data ?? [];
+                return DraggableScrollableSheet(
+                  expand: false,
+                  initialChildSize: 0.62,
+                  maxChildSize: 0.88,
+                  builder: (ctx, scrollCtrl) {
+                    return Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Text(
-                            'رسائل شريحة المودم (SMS)',
-                            style: TextStyle(
-                              fontSize: 17,
-                              fontWeight: FontWeight.w700,
-                              color: p.textPrimary,
-                            ),
-                          ),
-                          IconButton(
-                            onPressed: () => Navigator.pop(ctx),
-                            icon: Icon(Icons.close_rounded,
-                                color: p.textSecondary),
-                          ),
-                        ],
-                      ),
-                      const Divider(),
-                      Expanded(
-                        child: snap.connectionState == ConnectionState.waiting
-                            ? const Center(child: CircularProgressIndicator())
-                            : (msgs.isEmpty
-                                ? Center(
-                                    child: Text(
-                                      'لا توجد رسائل SMS في ذاكرة المودم حالياً',
-                                      style: TextStyle(color: p.textSecondary),
-                                    ),
-                                  )
-                                : ListView.separated(
-                                    controller: scrollCtrl,
-                                    itemCount: msgs.length,
-                                    separatorBuilder: (_, __) =>
-                                        const SizedBox(height: 10),
-                                    itemBuilder: (ctx, i) {
-                                      final m = msgs[i];
-                                      return Container(
-                                        padding: const EdgeInsets.all(14),
-                                        decoration: BoxDecoration(
-                                          color: p.bgElevated,
-                                          borderRadius:
-                                              BorderRadius.circular(16),
-                                          border: Border.all(
-                                            color: m.isUnread
-                                                ? p.accentPrimary
-                                                : p.borderSubtle,
-                                          ),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                'رسائل شريحة المودم (SMS)',
+                                style: TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w700,
+                                  color: p.textPrimary,
+                                ),
+                              ),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (canSend)
+                                    TextButton.icon(
+                                      onPressed: () async {
+                                        final sent =
+                                            await _showSendSmsDialog(ctx);
+                                        if (sent) {
+                                          setSheetState(() => reloadTick++);
+                                        }
+                                      },
+                                      icon: Icon(Icons.send_rounded,
+                                          size: 16, color: p.accentSecondary),
+                                      label: Text(
+                                        'رسالة جديدة',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          color: p.accentSecondary,
                                         ),
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Row(
-                                              mainAxisAlignment:
-                                                  MainAxisAlignment
-                                                      .spaceBetween,
+                                      ),
+                                    ),
+                                  IconButton(
+                                    onPressed: () => Navigator.pop(ctx),
+                                    icon: Icon(Icons.close_rounded,
+                                        color: p.textSecondary),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                          const Divider(),
+                          Expanded(
+                            child: snap.connectionState ==
+                                    ConnectionState.waiting
+                                ? const Center(
+                                    child: CircularProgressIndicator())
+                                : (msgs.isEmpty
+                                    ? Center(
+                                        child: Text(
+                                          'لا توجد رسائل SMS في ذاكرة المودم حالياً',
+                                          style:
+                                              TextStyle(color: p.textSecondary),
+                                        ),
+                                      )
+                                    : ListView.separated(
+                                        controller: scrollCtrl,
+                                        itemCount: msgs.length,
+                                        separatorBuilder: (_, __) =>
+                                            const SizedBox(height: 10),
+                                        itemBuilder: (ctx, i) {
+                                          final m = msgs[i];
+                                          return Container(
+                                            padding: const EdgeInsets.all(14),
+                                            decoration: BoxDecoration(
+                                              color: p.bgElevated,
+                                              borderRadius:
+                                                  BorderRadius.circular(16),
+                                              border: Border.all(
+                                                color: m.isUnread
+                                                    ? p.accentPrimary
+                                                    : p.borderSubtle,
+                                              ),
+                                            ),
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
                                               children: [
-                                                Text(
-                                                  m.sender,
-                                                  style: TextStyle(
-                                                    fontWeight: FontWeight.w700,
-                                                    color: p.accentSecondary,
-                                                  ),
+                                                Row(
+                                                  mainAxisAlignment:
+                                                      MainAxisAlignment
+                                                          .spaceBetween,
+                                                  children: [
+                                                    Expanded(
+                                                      child: Text(
+                                                        m.sender,
+                                                        style: TextStyle(
+                                                          fontWeight:
+                                                              FontWeight.w700,
+                                                          color:
+                                                              p.accentSecondary,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                    Text(
+                                                      m.timestamp,
+                                                      textDirection:
+                                                          TextDirection.ltr,
+                                                      style: TextStyle(
+                                                        fontSize: 11,
+                                                        color: p.textSecondary,
+                                                      ),
+                                                    ),
+                                                    if (canSend)
+                                                      InkWell(
+                                                        onTap: () async {
+                                                          final ok = await widget
+                                                              .controller
+                                                              .deleteModemSms(
+                                                                  m.id);
+                                                          if (ok) {
+                                                            setSheetState(() =>
+                                                                reloadTick++);
+                                                          }
+                                                        },
+                                                        child: Padding(
+                                                          padding:
+                                                              const EdgeInsets
+                                                                  .only(
+                                                                  right: 8),
+                                                          child: Icon(
+                                                            Icons
+                                                                .delete_outline_rounded,
+                                                            size: 18,
+                                                            color: p.danger,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                  ],
                                                 ),
-                                                Text(
-                                                  m.timestamp,
-                                                  textDirection:
-                                                      TextDirection.ltr,
+                                                const SizedBox(height: 6),
+                                                SelectableText(
+                                                  m.content,
                                                   style: TextStyle(
-                                                    fontSize: 11,
-                                                    color: p.textSecondary,
+                                                    fontSize: 13,
+                                                    color: p.textPrimary,
                                                   ),
                                                 ),
                                               ],
                                             ),
-                                            const SizedBox(height: 6),
-                                            Text(
-                                              m.content,
-                                              style: TextStyle(
-                                                fontSize: 13,
-                                                color: p.textPrimary,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      );
-                                    },
-                                  )),
+                                          );
+                                        },
+                                      )),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
+                    );
+                  },
                 );
               },
             );
@@ -157,6 +220,107 @@ class _MainShellState extends State<MainShell> {
         );
       },
     );
+  }
+
+  Future<bool> _showSendSmsDialog(BuildContext parentCtx) async {
+    final p = widget.controller.palette;
+    final numCtrl = TextEditingController();
+    final msgCtrl = TextEditingController();
+    bool sending = false;
+    final res = await showDialog<bool>(
+      context: parentCtx,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          backgroundColor: p.bgCard,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: Text(
+            'إرسال رسالة قصيرة (SMS)',
+            style:
+                TextStyle(color: p.textPrimary, fontWeight: FontWeight.w700),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: numCtrl,
+                keyboardType: TextInputType.phone,
+                textDirection: TextDirection.ltr,
+                style: TextStyle(color: p.textPrimary),
+                decoration: InputDecoration(
+                  labelText: 'رقم المستلم',
+                  filled: true,
+                  fillColor: p.bgElevated,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: msgCtrl,
+                maxLines: 3,
+                style: TextStyle(color: p.textPrimary),
+                decoration: InputDecoration(
+                  labelText: 'نص الرسالة',
+                  filled: true,
+                  fillColor: p.bgElevated,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: sending ? null : () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: p.accentPrimary,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: sending
+                  ? null
+                  : () async {
+                      if (numCtrl.text.trim().isEmpty ||
+                          msgCtrl.text.trim().isEmpty) {
+                        return;
+                      }
+                      setDlg(() => sending = true);
+                      final ok = await widget.controller.sendModemSms(
+                        numCtrl.text.trim(),
+                        msgCtrl.text.trim(),
+                      );
+                      if (ctx.mounted) Navigator.pop(ctx, ok);
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              ok
+                                  ? 'تم إرسال الرسالة بنجاح عبر شريحة المودم'
+                                  : 'تعذر إرسال الرسالة من المودم',
+                            ),
+                          ),
+                        );
+                      }
+                    },
+              child: sending
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                          color: Colors.white, strokeWidth: 2),
+                    )
+                  : const Text('إرسال'),
+            ),
+          ],
+        ),
+      ),
+    );
+    return res == true;
   }
 
   void _openAlertsSheet() {

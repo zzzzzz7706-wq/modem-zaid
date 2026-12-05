@@ -12,7 +12,7 @@ import 'modem_adapter.dart';
 /// `/cgi-bin/qcmap_auth`, OpenWrt `/ubus`, Jetpack MiFi, PTC ADSL/Fiber ONTs,
 /// Huawei EMUI, TP-Link, Tenda, D-Link, and any modem introspected by
 /// [SmartModemProfiler]) using discovered HTML forms, JS endpoints, and protocols.
-class UniversalTranslatorAdapter implements ModemAdapter {
+class UniversalTranslatorAdapter extends ModemAdapter {
   @override
   final String gatewayIp;
 

@@ -5,14 +5,20 @@ import '../services/app_controller.dart';
 /// Exact "تعديل إعدادات الواي فاي" modal from frames 00:08 - 00:11 of the video
 Future<void> showWifiQuickModal(
   BuildContext context,
-  AppController controller,
-) async {
+  AppController controller, {
+  bool initial5g = false,
+}) async {
   final s = controller.status;
-  final ssidCtrl = TextEditingController(text: s.ssid);
-  final passCtrl = TextEditingController(text: s.wifiPassword);
+  final hasDual = s.capabilities.hasDualBandWifi && s.ssid5g.isNotEmpty;
+  bool editing5g = hasDual && initial5g;
+  final ssidCtrl =
+      TextEditingController(text: editing5g ? s.ssid5g : s.ssid);
+  final passCtrl = TextEditingController(
+      text: editing5g ? s.wifiPassword5g : s.wifiPassword);
   bool obscurePass = true;
-  bool hideSsid = s.isHiddenSsid;
-  int maxClients = s.maxClients.clamp(1, 32);
+  bool hideSsid = editing5g ? s.isHiddenSsid5g : s.isHiddenSsid;
+  int maxClients =
+      (editing5g ? s.maxClients5g : s.maxClients).clamp(1, 32);
   bool saving = false;
 
   await showDialog(
@@ -53,10 +59,44 @@ Future<void> showWifiQuickModal(
                       ),
                     ],
                   ),
+                  if (hasDual) ...[
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        _modeChip(
+                          label: 'شبكة 2.4 GHz',
+                          active: !editing5g,
+                          palette: p,
+                          onTap: () => setState(() {
+                            editing5g = false;
+                            ssidCtrl.text = s.ssid;
+                            passCtrl.text = s.wifiPassword;
+                            hideSsid = s.isHiddenSsid;
+                            maxClients = s.maxClients.clamp(1, 32);
+                          }),
+                        ),
+                        const SizedBox(width: 8),
+                        _modeChip(
+                          label: 'شبكة 5 GHz (5.8G)',
+                          active: editing5g,
+                          palette: p,
+                          onTap: () => setState(() {
+                            editing5g = true;
+                            ssidCtrl.text = s.ssid5g;
+                            passCtrl.text = s.wifiPassword5g;
+                            hideSsid = s.isHiddenSsid5g;
+                            maxClients = s.maxClients5g.clamp(1, 32);
+                          }),
+                        ),
+                      ],
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   // SSID Field
                   Text(
-                    'اسم الشبكة (SSID)',
+                    editing5g
+                        ? 'اسم شبكة 5GHz (SSID)'
+                        : 'اسم الشبكة (SSID)',
                     style: TextStyle(
                       fontSize: 12.5,
                       color: p.textSecondary,
@@ -301,12 +341,19 @@ Future<void> showWifiQuickModal(
                                     return;
                                   }
                                   setState(() => saving = true);
-                                  final ok = await controller.saveWifiSettings(
-                                    ssid: newSsid,
-                                    password: newPass,
-                                    hideSsid: hideSsid,
-                                    maxClients: maxClients,
-                                  );
+                                  final ok = editing5g
+                                      ? await controller.saveWifi5gSettings(
+                                          ssid: newSsid,
+                                          password: newPass,
+                                          hideSsid: hideSsid,
+                                          maxClients: maxClients,
+                                        )
+                                      : await controller.saveWifiSettings(
+                                          ssid: newSsid,
+                                          password: newPass,
+                                          hideSsid: hideSsid,
+                                          maxClients: maxClients,
+                                        );
                                   if (ctx.mounted) Navigator.pop(ctx);
                                   if (context.mounted) {
                                     ScaffoldMessenger.of(context).showSnackBar(
@@ -994,3 +1041,171 @@ Future<void> showAdminPasswordModal(
     },
   );
 }
+
+/// APN Configuration Modal (إعدادات نقطة الوصول APN)
+Future<void> showApnConfigModal(
+  BuildContext context,
+  AppController controller,
+) async {
+  final s = controller.status;
+  final apnCtrl = TextEditingController(
+    text: s.apnName.isNotEmpty ? s.apnName : 'yemen4g',
+  );
+  final userCtrl = TextEditingController(text: s.apnUsername);
+  final passCtrl = TextEditingController(text: s.apnPassword);
+  bool saving = false;
+
+  await showDialog(
+    context: context,
+    builder: (ctx) {
+      final p = controller.palette;
+      return StatefulBuilder(
+        builder: (ctx, setState) {
+          return Dialog(
+            backgroundColor: p.bgCard,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(22),
+              side: BorderSide(color: p.borderSubtle),
+            ),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'إعدادات نقطة الوصول (APN)',
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                          color: p.textPrimary,
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: saving ? null : () => Navigator.pop(ctx),
+                        icon: Icon(Icons.close_rounded, color: p.textSecondary),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    children: ['yemen4g', 'internet', '4g.telemen.ye']
+                        .map(
+                          (preset) => ActionChip(
+                            backgroundColor: p.bgElevated,
+                            side: BorderSide(color: p.borderSubtle),
+                            label: Text(
+                              preset,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: p.accentSecondary,
+                              ),
+                            ),
+                            onPressed: () =>
+                                setState(() => apnCtrl.text = preset),
+                          ),
+                        )
+                        .toList(),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: apnCtrl,
+                    textDirection: TextDirection.ltr,
+                    style: TextStyle(color: p.textPrimary),
+                    decoration: InputDecoration(
+                      labelText: 'اسم نقطة الوصول (APN)',
+                      filled: true,
+                      fillColor: p.bgElevated,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: userCtrl,
+                    textDirection: TextDirection.ltr,
+                    style: TextStyle(color: p.textPrimary),
+                    decoration: InputDecoration(
+                      labelText: 'اسم المستخدم (اختياري)',
+                      filled: true,
+                      fillColor: p.bgElevated,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: passCtrl,
+                    textDirection: TextDirection.ltr,
+                    style: TextStyle(color: p.textPrimary),
+                    decoration: InputDecoration(
+                      labelText: 'كلمة المرور (اختياري)',
+                      filled: true,
+                      fillColor: p.bgElevated,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: p.accentPrimary,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    onPressed: saving
+                        ? null
+                        : () async {
+                            if (apnCtrl.text.trim().isEmpty) return;
+                            setState(() => saving = true);
+                            final ok = await controller.saveApnSettings(
+                              apn: apnCtrl.text.trim(),
+                              username: userCtrl.text.trim(),
+                              password: passCtrl.text,
+                            );
+                            if (ctx.mounted) Navigator.pop(ctx);
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    ok
+                                        ? 'تم حفظ نقطة الوصول (APN) في المودم بنجاح'
+                                        : 'تعذر تحديث نقطة الوصول في هذا المودم',
+                                  ),
+                                ),
+                              );
+                            }
+                          },
+                    child: saving
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                                color: Colors.white, strokeWidth: 2),
+                          )
+                        : const Text(
+                            'حفظ وتطبيق نقطة الوصول',
+                            style: TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      );
+    },
+  );
+}
+

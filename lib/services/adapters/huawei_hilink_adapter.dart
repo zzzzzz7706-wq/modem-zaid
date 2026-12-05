@@ -11,7 +11,7 @@ import 'modem_adapter.dart';
 
 /// Adapter for Huawei / Brovi / Soyealink HiLink XML API routers
 /// (B535, E5783, E5577, E5573, B310, B312, B315, B525, H122, etc. on 192.168.8.1).
-class HuaweiHilinkAdapter implements ModemAdapter {
+class HuaweiHilinkAdapter extends ModemAdapter {
   @override
   final String gatewayIp;
 
@@ -568,12 +568,15 @@ class HuaweiHilinkAdapter implements ModemAdapter {
         hasMaxClients: _findTag(monDoc, 'MaxWifiUser').isNotEmpty,
         hasHideSsid: wlanDoc != null,
         hasLcdQrToggle: false,
+        hasCellularSwitch: true,
+        hasTrafficClear: true,
         hasDeviceBlock: macDoc != null,
         hasDeviceRename: false,
         hasReboot: true,
         hasPowerOff: hasBat,
         hasAdminPassword: false,
         hasSms: true,
+        hasSmsSend: true,
       ),
     );
   }
@@ -741,5 +744,53 @@ class HuaweiHilinkAdapter implements ModemAdapter {
     } catch (_) {
       return [];
     }
+  }
+
+  @override
+  Future<bool> toggleMobileData(bool enable) async {
+    return _apiPost(
+      '/api/dialup/mobile-dataswitch',
+      '<request><dataswitch>${enable ? 1 : 0}</dataswitch></request>',
+    );
+  }
+
+  @override
+  Future<bool> clearTrafficStats() async {
+    return _apiPost(
+      '/api/monitoring/clear-traffic',
+      '<request><ClearTraffic>1</ClearTraffic></request>',
+    );
+  }
+
+  @override
+  Future<bool> sendSms({
+    required String phoneNumber,
+    required String message,
+  }) async {
+    final now = DateTime.now();
+    final dt =
+        '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')} ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}:${now.second.toString().padLeft(2, '0')}';
+    final escPhone = const HtmlEscape().convert(phoneNumber);
+    final escMsg = const HtmlEscape().convert(message);
+    return _apiPost(
+      '/api/sms/send-sms',
+      '<request>'
+      '<Index>-1</Index>'
+      '<Phones><Phone>$escPhone</Phone></Phones>'
+      '<Sca></Sca>'
+      '<Content>$escMsg</Content>'
+      '<Length>${message.length}</Length>'
+      '<Reserved>1</Reserved>'
+      '<Date>$dt</Date>'
+      '</request>',
+    );
+  }
+
+  @override
+  Future<bool> deleteSms(String id) async {
+    return _apiPost(
+      '/api/sms/delete-sms',
+      '<request><Index>${const HtmlEscape().convert(id)}</Index></request>',
+    );
   }
 }

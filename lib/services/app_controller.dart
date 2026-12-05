@@ -72,14 +72,17 @@ class AppController extends ChangeNotifier {
 
   List<ShortcutItemConfig> _shortcuts = const [
     ShortcutItemConfig(id: 'wifi', title: 'إعدادات الواي فاي', enabled: true),
-    ShortcutItemConfig(id: 'reboot', title: 'إعادة تشغيل المودم', enabled: true),
+    ShortcutItemConfig(id: 'mobile_data', title: 'بيانات الإنترنت', enabled: true),
     ShortcutItemConfig(id: 'speed', title: 'تحديد السرعة', enabled: true),
-    ShortcutItemConfig(id: 'admin_pass', title: 'كلمة مرور المدير', enabled: true),
-    ShortcutItemConfig(id: 'devices', title: 'إدارة وحظر الأجهزة', enabled: true),
-    ShortcutItemConfig(id: 'power_off', title: 'إيقاف التشغيل', enabled: true),
     ShortcutItemConfig(id: 'band_lock', title: 'تثبيت الترددات', enabled: true),
-    ShortcutItemConfig(id: 'wifi_qr', title: 'باركود الواي فاي', enabled: true),
+    ShortcutItemConfig(id: 'apn', title: 'نقطة الوصول APN', enabled: true),
+    ShortcutItemConfig(id: 'devices', title: 'إدارة وحظر الأجهزة', enabled: true),
     ShortcutItemConfig(id: 'sms', title: 'رسائل المودم', enabled: true),
+    ShortcutItemConfig(id: 'clear_traffic', title: 'تصفير عداد البيانات', enabled: true),
+    ShortcutItemConfig(id: 'wifi_qr', title: 'باركود الواي فاي', enabled: true),
+    ShortcutItemConfig(id: 'admin_pass', title: 'كلمة مرور المدير', enabled: true),
+    ShortcutItemConfig(id: 'reboot', title: 'إعادة تشغيل المودم', enabled: true),
+    ShortcutItemConfig(id: 'power_off', title: 'إيقاف التشغيل', enabled: true),
   ];
   List<ShortcutItemConfig> get shortcuts => _shortcuts;
 
@@ -718,6 +721,128 @@ class AppController extends ChangeNotifier {
   Future<List<SmsMessage>> loadSmsInbox() async {
     if (_adapter == null) return [];
     return _adapter!.fetchSmsInbox();
+  }
+
+  Future<bool> toggleMobileData(bool enable) async {
+    if (_adapter == null) return false;
+    _isBusyAction = true;
+    notifyListeners();
+    try {
+      final ok = await _adapter!.toggleMobileData(enable);
+      if (ok) {
+        _addAlert(enable
+            ? 'تم تشغيل اتصال بيانات الإنترنت في المودم.'
+            : 'تم إيقاف اتصال بيانات الإنترنت في المودم.');
+        await Future.delayed(const Duration(milliseconds: 900));
+        await refreshStatus(silent: true, full: true);
+      }
+      return ok;
+    } finally {
+      _isBusyAction = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> saveApnSettings({
+    required String apn,
+    String username = '',
+    String password = '',
+  }) async {
+    if (_adapter == null) return false;
+    _isBusyAction = true;
+    notifyListeners();
+    try {
+      final ok = await _adapter!.setApnConfig(
+        apn: apn.trim(),
+        username: username.trim(),
+        password: password,
+      );
+      if (ok) {
+        _addAlert('تم حفظ نقطة الوصول ($apn) في المودم بنجاح.');
+        await refreshStatus(silent: true, full: true);
+      }
+      return ok;
+    } finally {
+      _isBusyAction = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> clearTrafficCounter() async {
+    if (_adapter == null) return false;
+    _isBusyAction = true;
+    notifyListeners();
+    try {
+      final ok = await _adapter!.clearTrafficStats();
+      if (ok) {
+        _addAlert('تم تصفير عداد إحصائيات البيانات في المودم بنجاح.');
+        await refreshStatus(silent: true, full: true);
+      }
+      return ok;
+    } finally {
+      _isBusyAction = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> saveWifi5gSettings({
+    required String ssid,
+    required String password,
+    required bool hideSsid,
+    required int maxClients,
+    bool enabled = true,
+  }) async {
+    if (_adapter == null) return false;
+    _isBusyAction = true;
+    notifyListeners();
+    try {
+      final ok = await _adapter!.updateWifi5g(
+        ssid: ssid,
+        password: password,
+        hideSsid: hideSsid,
+        maxClients: maxClients,
+        enabled: enabled,
+      );
+      if (ok) {
+        _addAlert('تم تحديث إعدادات واي فاي 5GHz ($ssid) بنجاح.');
+        await refreshStatus(silent: true, full: true);
+      }
+      return ok;
+    } finally {
+      _isBusyAction = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> sendModemSms(String phoneNumber, String message) async {
+    if (_adapter == null) return false;
+    _isBusyAction = true;
+    notifyListeners();
+    try {
+      final ok = await _adapter!.sendSms(
+        phoneNumber: phoneNumber.trim(),
+        message: message,
+      );
+      if (ok) {
+        _addAlert('تم إرسال الرسالة النصية إلى ($phoneNumber) عبر شريحة المودم.');
+      }
+      return ok;
+    } finally {
+      _isBusyAction = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> deleteModemSms(String id) async {
+    if (_adapter == null) return false;
+    _isBusyAction = true;
+    notifyListeners();
+    try {
+      return await _adapter!.deleteSms(id);
+    } finally {
+      _isBusyAction = false;
+      notifyListeners();
+    }
   }
 
   Future<int?> measureTcpPing(String host, int port) async {

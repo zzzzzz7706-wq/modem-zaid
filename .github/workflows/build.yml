@@ -138,22 +138,22 @@ jobs:
       - name: Build Ultra-Slim Split-ABI Release APKs
         run: |
           flutter build apk --release --split-per-abi --tree-shake-icons --obfuscate --split-debug-info=/tmp/symbols
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ModemZaid-arm64-v1.8.0.apk
-          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk ModemZaid-arm32-v1.8.0.apk
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ModemZaid-arm64-v1.9.0.apk
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk ModemZaid-arm32-v1.9.0.apk
           ls -lh ModemZaid-arm*.apk
 
       - name: Publish Slim APKs to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.8.0
-          name: "مودم زيد v1.8.0 — اكتشاف ذكي قبل وبعد الدخول وإظهار الأقسام الحقيقية فقط ودعم كامل لـ Vortex و SAM"
+          tag_name: v1.9.0
+          name: "مودم زيد v1.9.0 — استخراج شامل لكل خيارات المودم (السرعة، البطارية، الترددات، 5GHz، APN، البيانات، والرسائل)"
           body: |
-            إصدار **مودم زيد v1.8.0 (Modem Zaid)**:
-            - **فحص ذكي لصفحة الدخول (كلمة مرور فقط أم مستخدم + كلمة مرور)**: تحليل تلقائي لحقول الدخول وسكربتات المودم قبل تسجيل الدخول لعرض الحقول المطلوبة بدقة تامة.
-            - **مسح فوري بعد الدخول وإظهار جميع الأقسام المدعومة فعلياً**: فور نجاح الدخول، يفحص التطبيق واجهة وبروتوكولات المودم سريعاً ويعرض كافة الأقسام المدعومة بالكامل (البطارية، البيانات، الإشارة والأبراج، الأجهزة المتصلة وحظرها، الرسائل، التحكم بالسرعة، الواي فاي).
-            - **إخفاء تام للميزات غير الموجودة ومنع أي أرقام وهمية 100%**: إخفاء أي قسم أو زر أو رقم غير موجود في المودم المتصل تلقائياً دون عرض أرقام افتراضية أو عناصر معطلة.
-            - **دعم أصيل وكامل لمودمات Vortex و SAM وجميع مودمات يمن فورجي**: ترقية الفحص المباشر لبروتوكولات `Vortex` (الجيل 1–4، `M47`, `M49`, `Power`) و`SAM` (`M50`, `M50 Pro`) و`StarSpeed` و`Olax` و`ZLT` و`ZTE` و`Huawei SCRAM` و`Alcatel/JRD` لتعمل بكامل أقسامها وليس تعديل الواي فاي فقط.
+            إصدار **مودم زيد v1.9.0 (Modem Zaid)**:
+            - **استخراج تلقائي لكافة أوامر وخيارات المودم (`JS Goform & Capability Auto-Extractor`)**: قراءة تلقائية لملفات سكربتات المودم لاكتشاف كل الأوامر الحقيقية في `StarSpeed MF600` و`Speed 4G` و`ZTE` و`Olax` و`Vortex` و`SAM` و`Huawei`.
+            - **تفعيل إعداد حدود السرعة (`Speed Limit Mbps`) وتثبيت الترددات (`Band Lock B3/...`)**: دعم كامل لتحديد السرعة وقراءة التردد النشط (`B3` وغيرها) وتثبيته يدوياً أو تلقائياً.
+            - **إصلاح قراءة البطارية ودعم الواي فاي المزدوج (`2.4GHz` + `5GHz / 5.8GHz`)**: إظهار البطارية الحقيقية (`battery_pers` و `battery_vol_percent`) والتحكم بشبكتي `2.4GHz` و`5GHz` بشكل منفصل.
+            - **إضافة كافة خيارات التحكم بالمودم**: تشغيل/إيقاف بيانات الإنترنت (`ON/OFF`)، ضبط نقطة الوصول (`APN`)، تصفير عداد إحصائيات البيانات، وإرسال وحذف رسائل `SMS` مباشرة عبر شريحة المودم.
           files: |
-            ModemZaid-arm64-v1.8.0.apk
-            ModemZaid-arm32-v1.8.0.apk
+            ModemZaid-arm64-v1.9.0.apk
+            ModemZaid-arm32-v1.9.0.apk
           make_latest: true

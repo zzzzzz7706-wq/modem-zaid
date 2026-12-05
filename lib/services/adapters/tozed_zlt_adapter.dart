@@ -8,7 +8,7 @@ import 'modem_adapter.dart';
 
 /// Dedicated adapter for Tozed / ZLT / Star Speed 4G / Olax / SAM / Vortex
 /// modems running JSON CGI over `/cgi-bin/http.cgi` or `/cgi-bin/lua.cgi`.
-class TozedZltAdapter implements ModemAdapter {
+class TozedZltAdapter extends ModemAdapter {
   @override
   final String gatewayIp;
 

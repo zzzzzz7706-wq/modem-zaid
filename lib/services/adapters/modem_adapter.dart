@@ -53,4 +53,32 @@ abstract class ModemAdapter {
   Future<bool> powerOffModem();
 
   Future<List<SmsMessage>> fetchSmsInbox();
+
+  Future<bool> toggleMobileData(bool enable) async => false;
+
+  Future<bool> setApnConfig({
+    required String apn,
+    String username = '',
+    String password = '',
+  }) async =>
+      false;
+
+  Future<bool> clearTrafficStats() async => false;
+
+  Future<bool> updateWifi5g({
+    required String ssid,
+    required String password,
+    required bool hideSsid,
+    required int maxClients,
+    bool enabled = true,
+  }) async =>
+      false;
+
+  Future<bool> sendSms({
+    required String phoneNumber,
+    required String message,
+  }) async =>
+      false;
+
+  Future<bool> deleteSms(String id) async => false;
 }

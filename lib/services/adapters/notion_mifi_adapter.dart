@@ -25,7 +25,7 @@ class _RawHttpResponse {
 
 /// Hardware-verified adapter for Notion / Marvell / ASR XML-RPC MiFi routers
 /// (L818A, Vortex Gen 1-4, SAM M50/M50 Pro, M028T, L02H, Falcon, Cool 4G).
-class NotionMifiAdapter implements ModemAdapter {
+class NotionMifiAdapter extends ModemAdapter {
   @override
   final String gatewayIp;
 
@@ -1148,10 +1148,13 @@ class NotionMifiAdapter implements ModemAdapter {
           hasSignalMetrics: hasSignal,
           hasConnectedDevices:
               _cachedDevicesXml != null || _findText(root, 'nr_connected_dev').isNotEmpty,
+          hasCellularSwitch: true,
           hasBandLock: true,
+          hasApnSettings: _cachedWanXml != null,
           hasSpeedLimit: _cachedSpeedXml != null &&
               _findText(_cachedSpeedXml!.rootElement, 'jm_speed_limit_mode')
                   .isNotEmpty,
+          hasTrafficClear: ws.isNotEmpty,
           hasWifiEdit: true,
           hasMaxClients: true,
           hasHideSsid: true,
@@ -1517,5 +1520,37 @@ class NotionMifiAdapter implements ModemAdapter {
       idx++;
     }
     return list;
+  }
+
+  @override
+  Future<bool> toggleMobileData(bool enable) {
+    final action = enable ? 'connect' : 'disconnect';
+    return _postXml(
+      'wan',
+      '<wan><cellular><connect_disconnect>$action</connect_disconnect></cellular></wan>',
+    );
+  }
+
+  @override
+  Future<bool> clearTrafficStats() {
+    return _postXml(
+      'statistics',
+      '<statistics><WanStatistics><reset>1</reset></WanStatistics></statistics>',
+    );
+  }
+
+  @override
+  Future<bool> setApnConfig({
+    required String apn,
+    String username = '',
+    String password = '',
+  }) {
+    final escApn = const HtmlEscape().convert(apn);
+    final escUser = const HtmlEscape().convert(username);
+    final escPass = const HtmlEscape().convert(password);
+    return _postXml(
+      'wan',
+      '<wan><cellular><apn_mode>manual</apn_mode><apn>$escApn</apn><username>$escUser</username><password>$escPass</password></cellular></wan>',
+    );
   }
 }

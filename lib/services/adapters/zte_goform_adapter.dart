@@ -6,9 +6,9 @@ import '../../models/modem_models.dart';
 import '../modem_detector.dart';
 import 'modem_adapter.dart';
 
-/// Adapter for ZTE / ZLT / Olax / Sanechips CGI modems
-/// (ZTE MF927, MF293N, ZLT M30/M90 Pro, Olax MT80/MT80 Pro/MF982).
-class ZteGoformAdapter implements ModemAdapter {
+/// Full-featured adapter for ZTE / StarSpeed / ZXIC / Sanechips / Olax / Speed 4G CGI modems
+/// (StarSpeed MF600 / 850 Pro, ZTE MF927 / MF937 / MF293N / U10s Pro, Olax MT80 / MF982).
+class ZteGoformAdapter extends ModemAdapter {
   @override
   final String gatewayIp;
 
@@ -27,10 +27,14 @@ class ZteGoformAdapter implements ModemAdapter {
   String _username = 'admin';
   String _password = 'admin';
 
+  bool _didJsScan = false;
+  final Map<String, List<String>> _discoveredGoforms = {};
+  final Set<String> _discoveredCmds = {};
+
   ZteGoformAdapter({
     required this.gatewayIp,
     required this.localClientIp,
-    this.modelHint = 'ZTE / Olax 4G',
+    this.modelHint = 'ZTE / StarSpeed 4G',
     this.useReqProc = false,
     this.passwordOnly = true,
     this.customGetPath = '',
@@ -90,8 +94,6 @@ class ZteGoformAdapter implements ModemAdapter {
     }
   }
 
-  /// Queries a single ZTE parameter WITHOUT `multi_data=1` (required by `LD` & `RD`
-  /// on 2023-2025 ZTE / ZXIC / Star Speed 4G firmwares).
   Future<String> _getSingleCmd(String cmd) async {
     final ts = DateTime.now().millisecondsSinceEpoch;
     final uri = Uri.parse(
@@ -99,7 +101,7 @@ class ZteGoformAdapter implements ModemAdapter {
     );
     final res = await _client
         .get(uri, headers: _headers)
-        .timeout(const Duration(seconds: 5));
+        .timeout(const Duration(seconds: 4));
     _saveCookies(res.headers);
     final body = utf8.decode(res.bodyBytes, allowMalformed: true);
     final map = _parseJsonMap(body);
@@ -176,7 +178,10 @@ class ZteGoformAdapter implements ModemAdapter {
             .decode(res.bodyBytes, allowMalformed: true)
             .replaceAll('\x00', '')
             .toLowerCase();
-        if (text.contains('success') || text.contains('"0"') || text.contains('"ok"')) {
+        if (text.contains('success') ||
+            text.contains('"0"') ||
+            text.contains('"ok"') ||
+            text.contains('"result":0')) {
           _usesSha256 = shaMode;
           return true;
         }
@@ -185,10 +190,130 @@ class ZteGoformAdapter implements ModemAdapter {
     return false;
   }
 
+  /// Crawls the modem's own JavaScript service/module files ONCE after login
+  /// to extract every real `goformId` (with its exact parameter names) and
+  /// every `cmd` status variable supported by this exact firmware (e.g. StarSpeed MF600).
+  Future<void> _ensureJsCapabilitiesScan() async {
+    if (_didJsScan) return;
+    _didJsScan = true;
+    try {
+      final candidatePaths = <String>[
+        '/index.html',
+        '/js/service.js',
+        '/js/config/config.js',
+        '/js/network/net_select.js',
+        '/js/network/band_selection.js',
+        '/js/network/speed_limit.js',
+        '/js/network/rate_limit.js',
+        '/js/adm/lan.js',
+      ];
+      final responses = await Future.wait(
+        candidatePaths.map(
+          (p) => _client
+              .get(Uri.parse('http://$gatewayIp$p'), headers: _headers)
+              .timeout(const Duration(milliseconds: 1400))
+              .catchError((_) => http.Response('', 0)),
+        ),
+      );
+
+      final combinedJs = StringBuffer();
+      final extraScripts = <String>{};
+
+      for (var i = 0; i < responses.length; i++) {
+        final r = responses[i];
+        if (r.statusCode == 200 && r.bodyBytes.isNotEmpty) {
+          final txt = utf8.decode(r.bodyBytes, allowMalformed: true);
+          combinedJs.writeln(txt);
+          if (i == 0) {
+            for (final m in RegExp(
+              r'''<script[^>]+src\s*=\s*["']([^"']+\.js[^"']*)["']''',
+              caseSensitive: false,
+            ).allMatches(txt)) {
+              var src = (m.group(1) ?? '').trim();
+              if (src.isEmpty ||
+                  src.contains('jquery') ||
+                  src.contains('knockout') ||
+                  src.contains('underscore') ||
+                  src.contains('require')) {
+                continue;
+              }
+              if (!src.startsWith('/')) src = '/$src';
+              if (!candidatePaths.contains(src)) extraScripts.add(src);
+            }
+          }
+        }
+      }
+
+      if (extraScripts.isNotEmpty) {
+        final more = await Future.wait(
+          extraScripts.take(6).map(
+                (p) => _client
+                    .get(Uri.parse('http://$gatewayIp$p'), headers: _headers)
+                    .timeout(const Duration(milliseconds: 1200))
+                    .catchError((_) => http.Response('', 0)),
+              ),
+        );
+        for (final r in more) {
+          if (r.statusCode == 200 && r.bodyBytes.isNotEmpty) {
+            combinedJs.writeln(utf8.decode(r.bodyBytes, allowMalformed: true));
+          }
+        }
+      }
+
+      final js = combinedJs.toString();
+      if (js.isEmpty) return;
+
+      // 1. Extract all `{ ... goformId: "XYZ", key1: ..., key2: ... }` blocks
+      final objRegex = RegExp(
+        r'\{([^{}]{0,650}?goformId\s*:\s*["\x27]([A-Za-z0-9_]+)["\x27][^{}]{0,650}?)\}',
+        dotAll: true,
+      );
+      for (final m in objRegex.allMatches(js)) {
+        final block = m.group(1) ?? '';
+        final gfId = (m.group(2) ?? '').trim();
+        if (gfId.isEmpty) continue;
+        final keys = <String>[];
+        for (final km
+            in RegExp(r'["\x27]?([A-Za-z0-9_]+)["\x27]?\s*:').allMatches(block)) {
+          final k = km.group(1) ?? '';
+          if (k.isNotEmpty &&
+              k != 'goformId' &&
+              k != 'isTest' &&
+              k != 'AD' &&
+              !keys.contains(k)) {
+            keys.add(k);
+          }
+        }
+        _discoveredGoforms[gfId] = keys;
+      }
+      // Also catch standalone goformId assignments
+      for (final m in RegExp(r'goformId\s*[=:]\s*["\x27]([A-Za-z0-9_]+)["\x27]')
+          .allMatches(js)) {
+        final gfId = (m.group(1) ?? '').trim();
+        if (gfId.isNotEmpty) {
+          _discoveredGoforms.putIfAbsent(gfId, () => const []);
+        }
+      }
+
+      // 2. Extract all `cmd: "a,b,c"` or `cmd=a,b,c` parameters
+      for (final m
+          in RegExp(r'cmd\s*[=:]\s*["\x27]([A-Za-z0-9_,]+)["\x27]').allMatches(js)) {
+        final rawCmds = m.group(1) ?? '';
+        for (final c in rawCmds.split(',')) {
+          final clean = c.trim();
+          if (clean.length >= 2 && clean.length <= 48) {
+            _discoveredCmds.add(clean);
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
   @override
   Future<LoginOutcome> loginWithOutcome(String username, String password) async {
     _username = username.trim().isEmpty ? 'admin' : username.trim();
     _password = password;
+    _didJsScan = false;
 
     Map<String, dynamic> pre = {};
     String ld = '';
@@ -255,8 +380,6 @@ class ZteGoformAdapter implements ModemAdapter {
         }
       }
     } else {
-      // Demo-Webs / Qualcomm / Olax / Speed 4G / Star Speed (no LD):
-      // Base64(pwd) is #1, followed by plain(pwd), SHA256(pwd), MD5(pwd)
       if (preferredEncoding == 'sha256_upper' ||
           preferredEncoding == 'sha256_lower') {
         candidates.add((shaUpPwd, true, primaryWithUser));
@@ -314,7 +437,6 @@ class ZteGoformAdapter implements ModemAdapter {
           _usesSha256 = shaMode;
           return const LoginOutcome(success: true);
         }
-        // Stop early if remaining attempts dropped low to prevent modem lockout
         if (ld.isNotEmpty && !safeToFallback) break;
       } catch (_) {}
     }
@@ -354,12 +476,14 @@ class ZteGoformAdapter implements ModemAdapter {
 
   @override
   Future<void> logout() async {
+    _didJsScan = false;
     await _setCmd({'goformId': 'LOGOUT'});
   }
 
   static int _toInt(dynamic val, [int fallback = 0]) {
     if (val == null) return fallback;
     final clean = val.toString().replaceAll(RegExp(r'[^0-9\-]'), '');
+    if (clean.isEmpty || clean == '-') return fallback;
     return int.tryParse(clean) ?? fallback;
   }
 
@@ -404,9 +528,23 @@ class ZteGoformAdapter implements ModemAdapter {
     return trimmed;
   }
 
-  /// Queries a compact group of keys; if a strict ZTE/ZXIC/StarSpeed firmware
-  /// returns `{}` due to an unsupported key in `multi_data=1`, falls back to
-  /// querying `fallbackKeys` individually so telemetry never fails.
+  static String _encodeUcs2Hex(String text) {
+    final buf = StringBuffer();
+    for (final unit in text.codeUnits) {
+      buf.write(unit.toRadixString(16).padLeft(4, '0').toUpperCase());
+    }
+    return buf.toString();
+  }
+
+  static String _formatCleanDbm(String raw, String unit) {
+    if (raw.isEmpty) return '-';
+    final clean = raw
+        .replaceAll(RegExp(r'dBm|dB', caseSensitive: false), '')
+        .trim();
+    if (clean.isEmpty || clean == '-' || clean == '0') return '-';
+    return '$clean $unit';
+  }
+
   Future<Map<String, dynamic>> _safeGetGroup(
     List<String> groupKeys,
     List<String> fallbackKeys,
@@ -429,24 +567,61 @@ class ZteGoformAdapter implements ModemAdapter {
 
   @override
   Future<ModemStatus> fetchStatus({bool forceFullRefresh = false}) async {
+    await _ensureJsCapabilitiesScan();
+
+    // Collect any extra firmware-specific speed/band/battery/apn keys discovered from JS
+    final dynamicExtraCmds = _discoveredCmds
+        .where((c) {
+          final l = c.toLowerCase();
+          return l.contains('speed') ||
+              l.contains('limit') ||
+              l.contains('rate') ||
+              l.contains('band') ||
+              l.contains('bat') ||
+              l.contains('apn');
+        })
+        .take(14)
+        .toList();
+
     final groups = await Future.wait([
       _safeGetGroup(
         const [
           'signalbar',
           'network_type',
+          'sub_network_type',
           'network_provider',
           'lte_rsrp',
           'lte_rsrq',
           'lte_snr',
           'lte_rssi',
+          'rssi',
+          'rscp',
+          'network_signal',
           'lte_pci',
           'cell_id',
+          'lte_band',
           'wan_active_band',
           'lte_ca_pcell_band',
+          'band_ind',
+          'lte_band_lock',
+          'network_mode',
+          'net_select',
+          'ppp_status',
+          'wan_ipaddr',
+          'roam_setting_option',
+        ],
+        const [
+          'signalbar',
+          'network_type',
+          'network_provider',
+          'lte_rsrp',
+          'rssi',
+          'lte_band',
+          'wan_active_band',
+          'lte_band_lock',
           'ppp_status',
           'wan_ipaddr',
         ],
-        const ['signalbar', 'network_type', 'network_provider', 'lte_rsrp', 'ppp_status', 'wan_ipaddr'],
       ),
       _safeGetGroup(
         const [
@@ -454,44 +629,113 @@ class ZteGoformAdapter implements ModemAdapter {
           'hardware_version',
           'wa_inner_version',
           'lan_ipaddr',
+          'dhcpStart',
+          'dhcpEnd',
           'mac_address',
           'imei',
           'sim_iccid',
+          'iccid',
           'sim_imsi',
+          'imsi',
           'msisdn',
           'LocalNumber',
           'sim_msisdn',
         ],
-        const ['model_name', 'wa_inner_version', 'imei', 'sim_iccid', 'msisdn'],
+        const [
+          'model_name',
+          'wa_inner_version',
+          'lan_ipaddr',
+          'imei',
+          'sim_iccid',
+          'sim_imsi',
+          'msisdn',
+        ],
       ),
       _safeGetGroup(
         const [
           'SSID1',
-          'm_SSID',
           'WPAPSK1',
           'WPAPSK1_encode',
           'HideSSID',
           'AuthMode',
           'MAX_Access_num',
+          'MaxStaNum',
+          'm_SSID',
+          'm_WPAPSK1',
+          'm_WPAPSK1_encode',
+          'm_HideSSID',
+          'm_MAX_Access_num',
+          'm_ssid_enable',
+          'WlanAPMode',
           'sta_count',
           'ACL_mode',
           'ACL_mac_list',
         ],
-        const ['SSID1', 'm_SSID', 'WPAPSK1', 'HideSSID', 'MAX_Access_num', 'sta_count'],
+        const [
+          'SSID1',
+          'WPAPSK1',
+          'HideSSID',
+          'MAX_Access_num',
+          'm_SSID',
+          'm_WPAPSK1',
+          'm_HideSSID',
+          'm_MAX_Access_num',
+          'sta_count',
+          'ACL_mac_list',
+        ],
       ),
       _safeGetGroup(
         const [
-          'battery_value',
-          'battery_pers',
           'battery_vol_percent',
+          'battery_value',
+          'baterry_value',
+          'battery_pers',
+          'bat_cap',
           'battery_charging',
+          'charge_state',
           'realtime_tx_bytes',
           'realtime_rx_bytes',
           'realtime_tx_thrpt',
           'realtime_rx_thrpt',
           'realtime_time',
+          'monthly_rx_bytes',
+          'monthly_tx_bytes',
         ],
-        const ['battery_pers', 'battery_charging', 'realtime_rx_bytes', 'realtime_tx_bytes', 'realtime_time'],
+        const [
+          'battery_vol_percent',
+          'battery_value',
+          'battery_pers',
+          'battery_charging',
+          'realtime_rx_bytes',
+          'realtime_tx_bytes',
+          'realtime_time',
+          'monthly_rx_bytes',
+          'monthly_tx_bytes',
+        ],
+      ),
+      _safeGetGroup(
+        [
+          'wan_apn',
+          'm_profile_name',
+          'ppp_username',
+          'ppp_passwd',
+          'speed_limit',
+          'wan_speed_limit',
+          'rate_limit',
+          'speed_limit_switch',
+          'rate_limit_switch',
+          'dl_speed_limit',
+          'ul_speed_limit',
+          ...dynamicExtraCmds,
+        ],
+        [
+          'wan_apn',
+          'speed_limit',
+          'wan_speed_limit',
+          'rate_limit',
+          'speed_limit_switch',
+          ...dynamicExtraCmds.take(5),
+        ],
       ),
     ]);
 
@@ -501,7 +745,6 @@ class ZteGoformAdapter implements ModemAdapter {
     }
 
     if (data.isEmpty) {
-      // Last-resort check if modem is still reachable on LAN
       try {
         final probe = await _getSingleCmd('modem_main_state');
         if (probe.isEmpty) {
@@ -520,42 +763,100 @@ class ZteGoformAdapter implements ModemAdapter {
       }
     } catch (_) {}
 
-    final batVal = _toInt(
-      data['battery_vol_percent'] ?? data['battery_pers'] ?? data['battery_value'],
-      -1,
+    // --- 1. Battery (handles both 0..100% AND ZTE/StarSpeed 0..4 `battery_pers` bars!) ---
+    final pctStr = _pickStr(
+      data,
+      ['battery_vol_percent', 'battery_value', 'baterry_value', 'bat_cap'],
     );
-    final hasBat = batVal >= 0;
-    final batPct = hasBat ? batVal.clamp(0, 100) : 0;
-    final charging = (data['battery_charging'] ?? '').toString() == '1';
+    final persStr = _pickStr(data, ['battery_pers']);
+    final chgStr =
+        _pickStr(data, ['battery_charging', 'charge_state', 'charger_connect']);
+    bool hasBat = false;
+    int batPct = 0;
+    if (pctStr.isNotEmpty) {
+      final v = _toInt(pctStr, -1);
+      if (v >= 0 && v <= 100) {
+        hasBat = true;
+        batPct = v;
+      }
+    }
+    if (!hasBat && persStr.isNotEmpty) {
+      final p = _toInt(persStr, -1);
+      if (p >= 0) {
+        hasBat = true;
+        // ZTE/ZXIC `battery_pers` is 0..4 bars when `battery_vol_percent` is empty
+        batPct = p <= 4 ? (p == 0 ? 10 : p * 25) : p.clamp(0, 100);
+      }
+    }
+    final charging = chgStr == '1' || chgStr.toLowerCase() == 'charging';
 
+    // --- 2. Session & Monthly Data Traffic ---
     final rx = _toInt(data['realtime_rx_bytes']);
     final tx = _toInt(data['realtime_tx_bytes']);
+    final mRx = _toInt(data['monthly_rx_bytes']);
+    final mTx = _toInt(data['monthly_tx_bytes']);
     final rxRate = _toInt(data['realtime_rx_thrpt']);
     final txRate = _toInt(data['realtime_tx_thrpt']);
     final uptime = _toInt(data['realtime_time']);
 
-    final rawBars = _toInt(data['signalbar'], -1);
-    final rsrpStr = _pickStr(data, ['lte_rsrp', 'rsrp', 'rscp']);
+    // --- 3. Signal, dBm, Frequency Band & Band Lock State ---
+    final rawBars = _toInt(_pickStr(data, ['signalbar']), -1);
+    final rsrpStr =
+        _pickStr(data, ['lte_rsrp', 'rsrp', 'rssi', 'lte_rssi', 'network_signal']);
     final rsrqStr = _pickStr(data, ['lte_rsrq', 'rsrq']);
     final sinrStr = _pickStr(data, ['lte_snr', 'sinr', 'snr']);
-    final rssiStr = _pickStr(data, ['lte_rssi', 'rssi']);
+    final rssiStr = _pickStr(data, ['lte_rssi', 'rssi', 'rscp']);
     final rsrpVal = _toInt(rsrpStr, 0);
     final hasSignal = rawBars >= 0 || (rsrpVal < -40 && rsrpVal >= -145);
     int bars = rawBars >= 0 ? rawBars.clamp(0, 5) : 0;
     int sigPct = bars * 20;
     if (rsrpVal < -40 && rsrpVal >= -145) {
-      sigPct = (((rsrpVal + 122) / 47.0) * 100).round().clamp(5, 100);
+      sigPct = (((rsrpVal + 125) / 50.0) * 100).round().clamp(5, 100);
       if (bars == 0) bars = ((sigPct / 20.0).ceil()).clamp(1, 5);
     }
 
-    String rawBand =
-        _pickStr(data, ['wan_active_band', 'lte_ca_pcell_band', 'lte_band']);
+    String rawBand = _pickStr(
+      data,
+      ['lte_band', 'wan_active_band', 'lte_ca_pcell_band', 'band_ind', 'network_band'],
+    );
     if (rawBand.isNotEmpty && !rawBand.toUpperCase().startsWith('B')) {
       final numPart = rawBand.replaceAll(RegExp(r'[^0-9]'), '');
       if (numPart.isNotEmpty) rawBand = 'B$numPart';
     }
 
-    final aclRaw = (data['ACL_mac_list'] ?? '').toString();
+    final lockRaw = _pickStr(data, ['lte_band_lock', 'band_select']);
+    final selectedBands = <String>[];
+    bool isManualBand = false;
+    if (lockRaw.isNotEmpty &&
+        lockRaw.toLowerCase() != 'auto' &&
+        lockRaw != '0' &&
+        lockRaw.toLowerCase() != '0x0' &&
+        lockRaw.toLowerCase() != 'all' &&
+        lockRaw.toLowerCase() != '0x1a0000800d5' &&
+        lockRaw.toLowerCase() != '0x7fffffffffffffff') {
+      if (lockRaw.toLowerCase().startsWith('0x')) {
+        final mask = int.tryParse(lockRaw.substring(2), radix: 16) ?? 0;
+        for (var b = 1; b <= 44; b++) {
+          if ((mask & (1 << (b - 1))) != 0) selectedBands.add('B$b');
+        }
+      } else {
+        for (final part in lockRaw.split(RegExp(r'[+,;\s]+'))) {
+          final n = part.replaceAll(RegExp(r'[^0-9]'), '');
+          if (n.isNotEmpty) selectedBands.add('B$n');
+        }
+      }
+      isManualBand = selectedBands.isNotEmpty && selectedBands.length < 7;
+    }
+
+    final netModeRaw = _pickStr(data, ['network_mode', 'net_select']).toLowerCase();
+    final networkMode = netModeRaw.contains('only_lte') || netModeRaw == '4g'
+        ? '4g_only'
+        : (netModeRaw.contains('wcdma') || netModeRaw.contains('3g')
+            ? '3g_only'
+            : 'auto');
+
+    // --- 4. Connected & Blocked Devices ---
+    final aclRaw = _pickStr(data, ['ACL_mac_list']);
     final blockedMacs = aclRaw
         .split(RegExp(r'[;,\s]+'))
         .map((s) => s.trim().toUpperCase())
@@ -612,11 +913,13 @@ class ZteGoformAdapter implements ModemAdapter {
       }
     }
 
-    final connCount = devices.where((d) => d.isConnected && !d.isBlocked).isNotEmpty
-        ? devices.where((d) => d.isConnected && !d.isBlocked).length
-        : _toInt(data['sta_count'], 0);
+    final onlineDevices =
+        devices.where((d) => d.isConnected && !d.isBlocked).length;
+    final connCount =
+        onlineDevices > 0 ? onlineDevices : _toInt(_pickStr(data, ['sta_count']), 0);
 
-    final netRaw = (data['network_type'] ?? '').toString().toUpperCase();
+    final netRaw =
+        _pickStr(data, ['sub_network_type', 'network_type']).toUpperCase();
     final netType = netRaw.isEmpty
         ? (rawBand.isNotEmpty ? '4G' : '')
         : (netRaw.contains('3G') || netRaw.contains('WCDMA') ? '3G' : '4G');
@@ -626,24 +929,97 @@ class ZteGoformAdapter implements ModemAdapter {
     final imsi = _pickStr(data, ['sim_imsi', 'imsi', 'IMSI']);
     final modemNum = ModemStatus.extractFirstValidNumber(
       [
-        (data['msisdn'] ?? '').toString(),
-        (data['LocalNumber'] ?? '').toString(),
-        (data['sim_msisdn'] ?? '').toString(),
+        _pickStr(data, ['msisdn']),
+        _pickStr(data, ['LocalNumber']),
+        _pickStr(data, ['sim_msisdn']),
       ],
       imei: imei,
       iccid: iccid,
       imsi: imsi,
     );
 
-    final ssid = _pickStr(data, ['SSID1', 'm_SSID']);
-    final rawPsk = _pickStr(data, ['WPAPSK1']);
-    final encodedPsk = _pickStr(data, ['WPAPSK1_encode']);
-    final wifiPass =
-        rawPsk.isNotEmpty ? rawPsk : _decodeMaybeBase64(encodedPsk);
+    // --- 5. Dual-Band Wi-Fi (2.4GHz `SSID1` + 5GHz/5.8GHz `m_SSID`) ---
+    final ssid24 = _pickStr(data, ['SSID1']);
+    final ssid5 = _pickStr(data, ['m_SSID']);
+    final pass24Raw = _pickStr(data, ['WPAPSK1']);
+    final pass24Enc = _pickStr(data, ['WPAPSK1_encode']);
+    final pass24 =
+        pass24Raw.isNotEmpty ? pass24Raw : _decodeMaybeBase64(pass24Enc);
+    final pass5Raw = _pickStr(data, ['m_WPAPSK1']);
+    final pass5Enc = _pickStr(data, ['m_WPAPSK1_encode']);
+    final pass5 = pass5Raw.isNotEmpty ? pass5Raw : _decodeMaybeBase64(pass5Enc);
+
+    final hasBothBands = ssid24.isNotEmpty && ssid5.isNotEmpty && ssid24 != ssid5;
+    final primarySsid = ssid24.isNotEmpty ? ssid24 : ssid5;
+    final primaryPass = ssid24.isNotEmpty
+        ? (pass24.isNotEmpty ? pass24 : pass5)
+        : (pass5.isNotEmpty ? pass5 : pass24);
+    final primaryHidden = ssid24.isNotEmpty
+        ? _pickStr(data, ['HideSSID']) == '1'
+        : _pickStr(data, ['m_HideSSID', 'HideSSID']) == '1';
+
+    final max24 = _toInt(_pickStr(data, ['MAX_Access_num', 'MaxStaNum']), 0);
+    final max5 = _toInt(_pickStr(data, ['m_MAX_Access_num']), 0);
+    final realMaxClients = max24 >= 2 ? max24 : (max5 >= 2 ? max5 : 0);
+
+    // --- 6. Speed Limit Detection (StarSpeed MF600 `إعداد حدود السرعة` & ZXIC/ZTE) ---
+    final speedValStr = _pickStr(
+      data,
+      [
+        'speed_limit',
+        'wan_speed_limit',
+        'rate_limit',
+        'dl_speed_limit',
+        ...dynamicExtraCmds.where(
+          (k) =>
+              (k.toLowerCase().contains('speed') ||
+                  k.toLowerCase().contains('rate')) &&
+              !k.toLowerCase().contains('switch'),
+        ),
+      ],
+    );
+    final speedSwitchStr = _pickStr(
+      data,
+      [
+        'speed_limit_switch',
+        'rate_limit_switch',
+        ...dynamicExtraCmds.where((k) => k.toLowerCase().contains('switch')),
+      ],
+    );
+    final jsHasSpeedLimit = _discoveredGoforms.keys.any((g) {
+          final u = g.toUpperCase();
+          return u.contains('SPEED') || u.contains('RATE_LIMIT');
+        }) ||
+        _discoveredCmds.any((c) {
+          final l = c.toLowerCase();
+          return l.contains('speed_limit') || l.contains('rate_limit');
+        });
+    final hasSpeedLimitFeature =
+        speedValStr.isNotEmpty || speedSwitchStr.isNotEmpty || jsHasSpeedLimit;
+
+    int dlMbps = _toInt(speedValStr, 0);
+    if (dlMbps > 1000) {
+      // Convert Kbps to Mbps if firmware stores Kbps
+      dlMbps = (dlMbps / 1000).round();
+    }
+    final speedEnabled = speedSwitchStr.isNotEmpty
+        ? (speedSwitchStr == '1' || speedSwitchStr.toLowerCase() == 'on')
+        : dlMbps > 0;
+
+    // --- 7. WAN, APN & LAN/DHCP ---
     final wanIp = _pickStr(data, ['wan_ipaddr']);
-    final pppLow = (data['ppp_status'] ?? '').toString().toLowerCase();
-    final wanConn = pppLow.contains('connect') && !pppLow.contains('disconnect') ||
+    final pppLow = _pickStr(data, ['ppp_status']).toLowerCase();
+    final wanConn = (pppLow.contains('connect') && !pppLow.contains('disconnect')) ||
         (wanIp.isNotEmpty && wanIp != '0.0.0.0' && wanIp != '-');
+    final apnName = _pickStr(data, ['wan_apn', 'apn_name', 'm_profile_name']);
+    final apnUser = _pickStr(data, ['ppp_username']);
+    final apnPass = _pickStr(data, ['ppp_passwd']);
+
+    final jsHasBandLock = _discoveredGoforms.keys.any(
+          (g) => g.toUpperCase().contains('BAND'),
+        ) ||
+        lockRaw.isNotEmpty ||
+        rawBand.isNotEmpty;
 
     return ModemStatus(
       hasBattery: hasBat,
@@ -652,21 +1028,28 @@ class ZteGoformAdapter implements ModemAdapter {
       rxBytes: rx,
       txBytes: tx,
       totalBytes: rx + tx,
+      monthlyRxBytes: mRx,
+      monthlyTxBytes: mTx,
       rxRateBps: rxRate,
       txRateBps: txRate,
       uptimeSeconds: uptime,
       networkType: netType,
-      operatorName: (data['network_provider'] ?? '').toString(),
+      operatorName: _pickStr(data, ['network_provider']),
       signalBars: bars,
       signalPercent: sigPct,
       band: rawBand,
-      rsrp: rsrpStr.isNotEmpty ? '$rsrpStr dBm' : '-',
-      rsrq: rsrqStr.isNotEmpty ? '$rsrqStr dB' : '-',
-      sinr: sinrStr.isNotEmpty ? '$sinrStr dB' : '-',
-      rssi: rssiStr.isNotEmpty ? '$rssiStr dBm' : '-',
-      pci: _pickStr(data, ['lte_pci']).isNotEmpty ? data['lte_pci'].toString() : '-',
-      cellId: _pickStr(data, ['cell_id']).isNotEmpty ? data['cell_id'].toString() : '-',
+      rsrp: _formatCleanDbm(rsrpStr, 'dBm'),
+      rsrq: _formatCleanDbm(rsrqStr, 'dB'),
+      sinr: _formatCleanDbm(sinrStr, 'dB'),
+      rssi: _formatCleanDbm(rssiStr, 'dBm'),
+      pci: _pickStr(data, ['lte_pci']).isNotEmpty ? _pickStr(data, ['lte_pci']) : '-',
+      cellId: _pickStr(data, ['cell_id']).isNotEmpty ? _pickStr(data, ['cell_id']) : '-',
       wanConnected: wanConn,
+      roamingEnabled: _pickStr(data, ['roam_setting_option']) == 'on' ||
+          _pickStr(data, ['roam_setting_option']) == '1',
+      apnName: apnName,
+      apnUsername: apnUser,
+      apnPassword: apnPass,
       modemPhoneNumber: modemNum,
       deviceModel: () {
         final m = _pickStr(data, ['model_name']);
@@ -677,58 +1060,129 @@ class ZteGoformAdapter implements ModemAdapter {
       }(),
       wanIp: wanIp.isNotEmpty ? wanIp : '-',
       lanIp: _pickStr(data, ['lan_ipaddr']).isNotEmpty
-          ? data['lan_ipaddr'].toString()
+          ? _pickStr(data, ['lan_ipaddr'])
           : gatewayIp,
+      dhcpStartIp: _pickStr(data, ['dhcpStart']),
+      dhcpEndIp: _pickStr(data, ['dhcpEnd']),
       macAddress: _pickStr(data, ['mac_address']).isNotEmpty
-          ? data['mac_address'].toString()
+          ? _pickStr(data, ['mac_address'])
           : '-',
+      currentDeviceMac: devices
+              .where((d) => d.isCurrentDevice)
+              .map((d) => d.macAddress)
+              .firstOrNull ??
+          '',
       imei: imei.isEmpty ? '-' : imei,
       iccid: iccid.isEmpty ? '-' : iccid,
       imsi: imsi.isEmpty ? '-' : imsi,
       softwareVersion: _pickStr(data, ['wa_inner_version']).isNotEmpty
-          ? data['wa_inner_version'].toString()
+          ? _pickStr(data, ['wa_inner_version'])
           : '-',
       hardwareVersion: _pickStr(data, ['hardware_version']).isNotEmpty
-          ? data['hardware_version'].toString()
+          ? _pickStr(data, ['hardware_version'])
           : '-',
-      ssid: ssid,
-      wifiPassword: wifiPass,
-      isHiddenSsid: (data['HideSSID'] ?? '0').toString() == '1',
-      securityMode: (data['AuthMode'] ?? 'WPA2PSK').toString(),
-      maxClients: _toInt(data['MAX_Access_num'], 10),
+      ssid: primarySsid,
+      wifiPassword: primaryPass,
+      isHiddenSsid: primaryHidden,
+      securityMode: _pickStr(data, ['AuthMode']).isNotEmpty
+          ? _pickStr(data, ['AuthMode'])
+          : 'WPA2PSK',
+      maxClients: realMaxClients > 0 ? realMaxClients : 10,
+      ssid5g: hasBothBands ? ssid5 : '',
+      wifiPassword5g: hasBothBands ? (pass5.isNotEmpty ? pass5 : primaryPass) : '',
+      isHiddenSsid5g: _pickStr(data, ['m_HideSSID']) == '1',
+      maxClients5g: max5 >= 2 ? max5 : (realMaxClients > 0 ? realMaxClients : 10),
+      wifi5gEnabled: hasBothBands && _pickStr(data, ['m_ssid_enable']) != '0',
       connectedDevicesCount: connCount,
+      isManualBand: isManualBand,
+      networkMode: networkMode,
+      selectedBands: selectedBands,
+      speedLimitEnabled: speedEnabled,
+      downloadLimitMbps: dlMbps > 0 ? dlMbps : 10,
+      uploadLimitMbps: dlMbps > 0 ? (dlMbps ~/ 2).clamp(1, 500) : 5,
       adminUsername: _username,
       adminPassword: _password,
       devices: devices,
       blockedMacs: blockedMacs,
       capabilities: ModemCapabilities(
         hasBattery: hasBat,
-        hasDataUsage: data.containsKey('realtime_rx_bytes') ||
-            data.containsKey('realtime_tx_bytes') ||
+        hasDataUsage: _pickStr(data, ['realtime_rx_bytes', 'monthly_rx_bytes']).isNotEmpty ||
             rx > 0 ||
-            tx > 0,
+            tx > 0 ||
+            mRx > 0,
         hasUptime: uptime > 0,
         hasSignalMetrics: hasSignal,
         hasConnectedDevices:
-            devices.isNotEmpty || data.containsKey('sta_count'),
-        hasBandLock: true,
-        hasSpeedLimit: false,
-        hasWifiEdit: ssid.isNotEmpty ||
-            data.containsKey('SSID1') ||
-            data.containsKey('m_SSID'),
-        hasMaxClients: data.containsKey('MAX_Access_num'),
-        hasHideSsid: ssid.isNotEmpty || data.containsKey('HideSSID'),
+            devices.isNotEmpty || _pickStr(data, ['sta_count']).isNotEmpty,
+        hasCellularSwitch: true,
+        hasBandLock: jsHasBandLock,
+        hasApnSettings: true,
+        hasSpeedLimit: hasSpeedLimitFeature,
+        hasTrafficClear: true,
+        hasWifiEdit: primarySsid.isNotEmpty,
+        hasDualBandWifi: hasBothBands,
+        hasMaxClients: realMaxClients >= 2,
+        hasHideSsid: primarySsid.isNotEmpty,
         hasLcdQrToggle: false,
-        hasDeviceBlock: data.containsKey('ACL_mode') ||
-            data.containsKey('ACL_mac_list') ||
-            devData.isNotEmpty,
+        hasDeviceBlock: _pickStr(data, ['ACL_mode', 'ACL_mac_list']).isNotEmpty ||
+            devData.isNotEmpty ||
+            _discoveredGoforms.containsKey('ACL_MAC_SET'),
         hasDeviceRename: devData.isNotEmpty,
         hasReboot: true,
         hasPowerOff: hasBat,
         hasAdminPassword: true,
         hasSms: true,
+        hasSmsSend: true,
       ),
     );
+  }
+
+  @override
+  Future<bool> toggleMobileData(bool enable) async {
+    return _setCmd({
+      'goformId': enable ? 'CONNECT_NETWORK' : 'DISCONNECT_NETWORK',
+    });
+  }
+
+  @override
+  Future<bool> setApnConfig({
+    required String apn,
+    String username = '',
+    String password = '',
+  }) async {
+    final authMode = username.isEmpty ? 'none' : 'pap_and_chap';
+    if (await _setCmd({
+      'goformId': 'APN_PROC_EX',
+      'apn_mode': 'manual',
+      'apn_action': 'save',
+      'profile_name': apn,
+      'wan_apn': apn,
+      'pdp_type': 'IPv4v6',
+      'ppp_auth_mode': authMode,
+      'ppp_username': username,
+      'ppp_passwd': password,
+      'index': '1',
+    })) {
+      await _setCmd({
+        'goformId': 'APN_PROC_EX',
+        'apn_mode': 'manual',
+        'apn_action': 'set_default',
+        'index': '1',
+      });
+      return true;
+    }
+    return _setCmd({
+      'goformId': 'SET_APN',
+      'wan_apn': apn,
+      'ppp_username': username,
+      'ppp_passwd': password,
+    });
+  }
+
+  @override
+  Future<bool> clearTrafficStats() async {
+    if (await _setCmd({'goformId': 'RESET_DATA_COUNTER'})) return true;
+    return _setCmd({'goformId': 'CLEAR_TRAFFIC_STATISTICS'});
   }
 
   @override
@@ -741,7 +1195,6 @@ class ZteGoformAdapter implements ModemAdapter {
     return _setCmd({
       'goformId': 'SET_WIFI_INFO',
       'SSID1': ssid,
-      'm_SSID': ssid,
       'WPAPSK1': password,
       'WPAPSK1_encode': base64Encode(utf8.encode(password)),
       'HideSSID': hideSsid ? '1' : '0',
@@ -752,30 +1205,133 @@ class ZteGoformAdapter implements ModemAdapter {
   }
 
   @override
+  Future<bool> updateWifi5g({
+    required String ssid,
+    required String password,
+    required bool hideSsid,
+    required int maxClients,
+    bool enabled = true,
+  }) async {
+    if (await _setCmd({
+      'goformId': 'SET_WIFI_INFO',
+      'm_SSID': ssid,
+      'm_WPAPSK1': password,
+      'm_WPAPSK1_encode': base64Encode(utf8.encode(password)),
+      'm_HideSSID': hideSsid ? '1' : '0',
+      'm_MAX_Access_num': '$maxClients',
+      'm_ssid_enable': enabled ? '1' : '0',
+      'm_AuthMode': 'WPA2PSK',
+      'm_EncrypType': 'AES',
+    })) {
+      return true;
+    }
+    return _setCmd({
+      'goformId': 'SET_WIFI_5G_INFO',
+      'm_SSID': ssid,
+      'm_WPAPSK1': password,
+      'm_HideSSID': hideSsid ? '1' : '0',
+      'm_MAX_Access_num': '$maxClients',
+      'm_ssid_enable': enabled ? '1' : '0',
+    });
+  }
+
+  @override
   Future<bool> setBandConfig({
     required bool manualMode,
     required String networkMode,
     required List<String> bands,
   }) async {
+    await _ensureJsCapabilitiesScan();
+    final netVal = networkMode == '4g_only'
+        ? 'Only_LTE'
+        : (networkMode == '3g_only' ? 'Only_WCDMA' : 'NETWORK_auto');
+
+    // Apply network mode (4G Only / Auto / 3G)
+    await _setCmd({
+      'goformId': 'SET_NETWORK_MODE',
+      'network_mode': netVal,
+    });
+    await _setCmd({
+      'goformId': 'SET_BEARER_PREFERENCE',
+      'BearerPreference': netVal,
+    });
+
     if (!manualMode || bands.isEmpty) {
+      if (await _setCmd({
+        'goformId': 'BAND_SELECT',
+        'is_gw_band': '0',
+        'gw_band_mask': '0',
+        'is_lte_band': '1',
+        'lte_band_mask': '0x1a0000800d5',
+      })) {
+        return true;
+      }
+      if (await _setCmd({
+        'goformId': 'SET_NETWORK_BAND_LOCK',
+        'lte_band_lock': 'AUTO',
+      })) {
+        return true;
+      }
       return _setCmd({
-        'goformId': 'SET_NETWORK_MODE',
-        'network_mode': networkMode == '4g_only' ? 'Only_LTE' : 'NETWORK_auto',
+        'goformId': 'SET_LTE_BAND_LOCK',
+        'lte_band_lock': '0x1a0000800d5',
+        'band_select': 'auto',
       });
     }
+
     int mask = 0;
+    final nums = <String>[];
     for (final b in bands) {
       final num = int.tryParse(b.toUpperCase().replaceAll('B', '').trim());
       if (num != null && num >= 1 && num <= 44) {
         mask |= (1 << (num - 1));
+        nums.add('$num');
       }
     }
-    return _setCmd({
+    final hexMask = '0x${mask.toRadixString(16)}';
+    final firstNum = nums.isNotEmpty ? nums.first : '3';
+
+    // 1. Try any firmware-specific band-lock goformId discovered directly from modem JS
+    for (final entry in _discoveredGoforms.entries) {
+      final gf = entry.key;
+      if (!gf.toUpperCase().contains('BAND')) continue;
+      final payload = <String, String>{'goformId': gf};
+      for (final k in entry.value) {
+        final kl = k.toLowerCase();
+        if (kl.contains('mask')) {
+          payload[k] = hexMask;
+        } else if (kl == 'is_lte_band') {
+          payload[k] = '1';
+        } else if (kl == 'is_gw_band' || kl == 'gw_band_mask') {
+          payload[k] = '0';
+        } else if (kl.contains('band')) {
+          payload[k] = nums.length == 1 ? firstNum : hexMask;
+        }
+      }
+      if (payload.length > 1 && await _setCmd(payload)) return true;
+    }
+
+    // 2. Standard Qualcomm ZTE & Sanechips/ZXIC (StarSpeed MF600) fallbacks
+    if (await _setCmd({
       'goformId': 'BAND_SELECT',
       'is_gw_band': '0',
       'gw_band_mask': '0',
       'is_lte_band': '1',
-      'lte_band_mask': '0x${mask.toRadixString(16)}',
+      'lte_band_mask': hexMask,
+    })) {
+      return true;
+    }
+    if (await _setCmd({
+      'goformId': 'SET_NETWORK_BAND_LOCK',
+      'lte_band_lock': hexMask,
+      'band': firstNum,
+    })) {
+      return true;
+    }
+    return _setCmd({
+      'goformId': 'SET_LTE_BAND_LOCK',
+      'lte_band_lock': firstNum,
+      'lte_band_mask': hexMask,
     });
   }
 
@@ -784,8 +1340,68 @@ class ZteGoformAdapter implements ModemAdapter {
     required bool enabled,
     required int downloadMbps,
     required int uploadMbps,
-  }) async =>
-      false;
+  }) async {
+    await _ensureJsCapabilitiesScan();
+    final mbpsVal = enabled ? '$downloadMbps' : '0';
+    final ulVal = enabled ? '$uploadMbps' : '0';
+    final swVal = enabled ? '1' : '0';
+
+    // 1. Use exact goformId & parameter names discovered from this modem's JS!
+    for (final entry in _discoveredGoforms.entries) {
+      final gf = entry.key;
+      final u = gf.toUpperCase();
+      if (!u.contains('SPEED') && !u.contains('RATE_LIMIT')) continue;
+      final payload = <String, String>{'goformId': gf};
+      for (final k in entry.value) {
+        final kl = k.toLowerCase();
+        if (kl.contains('switch') || kl.contains('enable') || kl.contains('mode')) {
+          payload[k] = swVal;
+        } else if (kl.contains('ul') || kl.contains('up')) {
+          payload[k] = ulVal;
+        } else {
+          payload[k] = mbpsVal;
+        }
+      }
+      if (payload.length == 1) {
+        payload['speed_limit'] = mbpsVal;
+        payload['speed_limit_switch'] = swVal;
+      }
+      if (await _setCmd(payload)) return true;
+    }
+
+    // 2. Standard StarSpeed MF600 / ZXIC / ZTE speed-limit goformIds
+    for (final candidate in <Map<String, String>>[
+      {
+        'goformId': 'SET_SPEED_LIMIT',
+        'speed_limit_switch': swVal,
+        'speed_limit': mbpsVal,
+        'wan_speed_limit': mbpsVal,
+        'dl_speed_limit': mbpsVal,
+        'ul_speed_limit': ulVal,
+      },
+      {
+        'goformId': 'SPEED_LIMIT_SETTING',
+        'speed_limit_switch': swVal,
+        'speed_limit': mbpsVal,
+        'rate_limit': mbpsVal,
+      },
+      {
+        'goformId': 'RATE_LIMIT_SETTING',
+        'rate_limit_switch': swVal,
+        'rate_limit': mbpsVal,
+        'speed_limit': mbpsVal,
+      },
+      {
+        'goformId': 'SET_LIMIT_SPEED',
+        'limit_speed_enable': swVal,
+        'limit_speed': mbpsVal,
+        'speed_limit': mbpsVal,
+      },
+    ]) {
+      if (await _setCmd(candidate)) return true;
+    }
+    return false;
+  }
 
   @override
   Future<bool> blockMacAddress(String macAddress) async {
@@ -881,7 +1497,7 @@ class ZteGoformAdapter implements ModemAdapter {
     try {
       final ts = DateTime.now().millisecondsSinceEpoch;
       final uri = Uri.parse(
-        'http://$gatewayIp$_getPath?isTest=false&cmd=sms_data_total&page=0&data_per_page=20&mem_store=1&tags=10&order_by=order+by+id+desc&_=$ts',
+        'http://$gatewayIp$_getPath?isTest=false&cmd=sms_data_total&page=0&data_per_page=25&mem_store=1&tags=10&order_by=order+by+id+desc&_=$ts',
       );
       final res = await _client
           .get(uri, headers: _headers)
@@ -903,5 +1519,33 @@ class ZteGoformAdapter implements ModemAdapter {
       }
     } catch (_) {}
     return [];
+  }
+
+  @override
+  Future<bool> sendSms({
+    required String phoneNumber,
+    required String message,
+  }) async {
+    final now = DateTime.now();
+    final smsTime =
+        '${(now.year % 100).toString().padLeft(2, '0')};${now.month.toString().padLeft(2, '0')};${now.day.toString().padLeft(2, '0')};${now.hour.toString().padLeft(2, '0')};${now.minute.toString().padLeft(2, '0')};${now.second.toString().padLeft(2, '0')};+3';
+    return _setCmd({
+      'goformId': 'SEND_SMS',
+      'notCallback': 'true',
+      'Number': phoneNumber,
+      'sms_time': smsTime,
+      'MessageBody': _encodeUcs2Hex(message),
+      'ID': '-1',
+      'encode_type': 'UNICODE',
+    });
+  }
+
+  @override
+  Future<bool> deleteSms(String id) async {
+    return _setCmd({
+      'goformId': 'DELETE_SMS',
+      'msg_id': id.endsWith(';') ? id : '$id;',
+      'notCallback': 'true',
+    });
   }
 }

@@ -80,9 +80,13 @@ class ModemCapabilities {
   final bool hasUptime;
   final bool hasSignalMetrics;
   final bool hasConnectedDevices;
+  final bool hasCellularSwitch;
   final bool hasBandLock;
+  final bool hasApnSettings;
   final bool hasSpeedLimit;
+  final bool hasTrafficClear;
   final bool hasWifiEdit;
+  final bool hasDualBandWifi;
   final bool hasMaxClients;
   final bool hasHideSsid;
   final bool hasLcdQrToggle;
@@ -92,6 +96,7 @@ class ModemCapabilities {
   final bool hasPowerOff;
   final bool hasAdminPassword;
   final bool hasSms;
+  final bool hasSmsSend;
 
   const ModemCapabilities({
     this.hasBattery = false,
@@ -99,9 +104,13 @@ class ModemCapabilities {
     this.hasUptime = true,
     this.hasSignalMetrics = false,
     this.hasConnectedDevices = true,
+    this.hasCellularSwitch = false,
     this.hasBandLock = false,
+    this.hasApnSettings = false,
     this.hasSpeedLimit = false,
+    this.hasTrafficClear = false,
     this.hasWifiEdit = false,
+    this.hasDualBandWifi = false,
     this.hasMaxClients = false,
     this.hasHideSsid = false,
     this.hasLcdQrToggle = false,
@@ -111,6 +120,7 @@ class ModemCapabilities {
     this.hasPowerOff = false,
     this.hasAdminPassword = false,
     this.hasSms = false,
+    this.hasSmsSend = false,
   });
 }
 
@@ -200,6 +210,8 @@ class ModemStatus {
   final int rxBytes;
   final int txBytes;
   final int totalBytes;
+  final int monthlyRxBytes;
+  final int monthlyTxBytes;
   final int rxRateBps;
   final int txRateBps;
   final int uptimeSeconds;
@@ -217,12 +229,20 @@ class ModemStatus {
   final String pci;
   final String cellId;
   final bool wanConnected;
+  final bool roamingEnabled;
 
-  // Device Details
+  // APN Settings
+  final String apnName;
+  final String apnUsername;
+  final String apnPassword;
+
+  // Device & LAN Details
   final String modemPhoneNumber;
   final String deviceModel;
   final String wanIp;
   final String lanIp;
+  final String dhcpStartIp;
+  final String dhcpEndIp;
   final String macAddress;
   final String currentDeviceMac;
   final String imei;
@@ -231,13 +251,18 @@ class ModemStatus {
   final String softwareVersion;
   final String hardwareVersion;
 
-  // Wi-Fi Details
+  // Wi-Fi Details (2.4GHz / Primary + Optional 5GHz / 5.8GHz)
   final String ssid;
   final String wifiPassword;
   final bool isHiddenSsid;
   final String securityMode;
   final String cipherMode;
   final int maxClients;
+  final String ssid5g;
+  final String wifiPassword5g;
+  final bool isHiddenSsid5g;
+  final int maxClients5g;
+  final bool wifi5gEnabled;
   final int connectedDevicesCount;
   final bool lcdQrEnabled;
 
@@ -269,6 +294,8 @@ class ModemStatus {
     this.rxBytes = 0,
     this.txBytes = 0,
     this.totalBytes = 0,
+    this.monthlyRxBytes = 0,
+    this.monthlyTxBytes = 0,
     this.rxRateBps = 0,
     this.txRateBps = 0,
     this.uptimeSeconds = 0,
@@ -284,10 +311,16 @@ class ModemStatus {
     this.pci = '-',
     this.cellId = '-',
     this.wanConnected = false,
+    this.roamingEnabled = false,
+    this.apnName = '',
+    this.apnUsername = '',
+    this.apnPassword = '',
     this.modemPhoneNumber = '',
     this.deviceModel = '',
     this.wanIp = '-',
     this.lanIp = '',
+    this.dhcpStartIp = '',
+    this.dhcpEndIp = '',
     this.macAddress = '-',
     this.currentDeviceMac = '',
     this.imei = '-',
@@ -301,6 +334,11 @@ class ModemStatus {
     this.securityMode = 'WPA2-PSK',
     this.cipherMode = 'AES-CCMP',
     this.maxClients = 10,
+    this.ssid5g = '',
+    this.wifiPassword5g = '',
+    this.isHiddenSsid5g = false,
+    this.maxClients5g = 10,
+    this.wifi5gEnabled = false,
     this.connectedDevicesCount = 0,
     this.lcdQrEnabled = false,
     this.isManualBand = false,
@@ -318,6 +356,8 @@ class ModemStatus {
     this.capabilities = const ModemCapabilities(),
   });
 
+  int get monthlyTotalBytes => monthlyRxBytes + monthlyTxBytes;
+
   ModemStatus copyWithUptime(int newUptimeSeconds) {
     return ModemStatus(
       hasBattery: hasBattery,
@@ -326,6 +366,8 @@ class ModemStatus {
       rxBytes: rxBytes,
       txBytes: txBytes,
       totalBytes: totalBytes,
+      monthlyRxBytes: monthlyRxBytes,
+      monthlyTxBytes: monthlyTxBytes,
       rxRateBps: rxRateBps,
       txRateBps: txRateBps,
       uptimeSeconds: newUptimeSeconds,
@@ -341,10 +383,16 @@ class ModemStatus {
       pci: pci,
       cellId: cellId,
       wanConnected: wanConnected,
+      roamingEnabled: roamingEnabled,
+      apnName: apnName,
+      apnUsername: apnUsername,
+      apnPassword: apnPassword,
       modemPhoneNumber: modemPhoneNumber,
       deviceModel: deviceModel,
       wanIp: wanIp,
       lanIp: lanIp,
+      dhcpStartIp: dhcpStartIp,
+      dhcpEndIp: dhcpEndIp,
       macAddress: macAddress,
       currentDeviceMac: currentDeviceMac,
       imei: imei,
@@ -358,6 +406,11 @@ class ModemStatus {
       securityMode: securityMode,
       cipherMode: cipherMode,
       maxClients: maxClients,
+      ssid5g: ssid5g,
+      wifiPassword5g: wifiPassword5g,
+      isHiddenSsid5g: isHiddenSsid5g,
+      maxClients5g: maxClients5g,
+      wifi5gEnabled: wifi5gEnabled,
       connectedDevicesCount: connectedDevicesCount,
       lcdQrEnabled: lcdQrEnabled,
       isManualBand: isManualBand,

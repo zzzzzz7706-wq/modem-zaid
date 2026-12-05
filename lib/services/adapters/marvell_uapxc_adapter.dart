@@ -27,7 +27,7 @@ class _UapxcHttpRes {
 /// Hardware-verified adapter for PTC Yemen 4G CPE (`4G YEMEN` — `4G CPE`)
 /// running Lintron / Marvell UAPXC (`lighttpd/1.4.35`, `PostXml` RPC via
 /// `POST /xml_action.cgi?method=set` with `<RGW><param><method>call</method>...`).
-class MarvellUapxcAdapter implements ModemAdapter {
+class MarvellUapxcAdapter extends ModemAdapter {
   @override
   final String gatewayIp;
 

@@ -37,12 +37,16 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
     final s = widget.controller.status;
     final cap = s.capabilities;
 
-    final hasNetworkTab =
-        s.ssid.isNotEmpty || cap.hasWifiEdit || cap.hasBandLock;
+    final hasNetworkTab = s.ssid.isNotEmpty ||
+        cap.hasWifiEdit ||
+        cap.hasBandLock ||
+        cap.hasCellularSwitch ||
+        cap.hasApnSettings;
     final hasControlTab = cap.hasSpeedLimit;
     final hasGeneralTab = cap.hasAdminPassword ||
         cap.hasLcdQrToggle ||
         s.ssid.isNotEmpty ||
+        s.dhcpStartIp.isNotEmpty ||
         cap.hasReboot ||
         cap.hasPowerOff;
 
@@ -156,7 +160,7 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
         : s.deviceModel;
 
     return [
-      // 1. Expandable معلومات الجهاز (يعرض الحقول الحقيقية المتوفرة فقط بدون شرطات وهمية)
+      // 1. Expandable معلومات الجهاز (يعرض الحقول الحقيقية المتوفرة فقط)
       Container(
         decoration: BoxDecoration(
           color: p.bgCard,
@@ -182,7 +186,7 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'معلومات الجهاز',
+                              'معلومات الجهاز والحالة',
                               style: TextStyle(
                                 fontSize: 15.5,
                                 fontWeight: FontWeight.w700,
@@ -270,6 +274,12 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
                           'الشركة المصنعة', widget.controller.identity.vendor, p),
                     if (_hasRealVal(s.operatorName))
                       _detailRow('مزود الخدمة', s.operatorName, p),
+                    if (_hasRealVal(s.band))
+                      _detailRow('نطاق التردد الحالي', s.band, p),
+                    if (_hasRealVal(s.rsrp))
+                      _detailRow('قوة الإشارة (dBm)', s.rsrp, p),
+                    if (_hasRealVal(s.apnName))
+                      _detailRow('نقطة الوصول (APN)', s.apnName, p),
                     if (_hasRealVal(s.lanIp))
                       _detailRow('عنوان المودم (LAN)', s.lanIp, p),
                     if (_hasRealVal(s.wanIp))
@@ -297,7 +307,7 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
         ),
       ),
 
-      // 2. إحصائيات البيانات (تظهر فقط إذا كان المودم يوفر عدادات استهلاك حقيقية)
+      // 2. إحصائيات البيانات + زر تصفير العداد
       if (cap.hasDataUsage) ...[
         const SizedBox(height: 14),
         Container(
@@ -310,18 +320,44 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
           child: Column(
             children: [
               Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  _iconBox(
-                      Icons.pie_chart_outline_rounded, p.accentSecondary, p),
-                  const SizedBox(width: 10),
-                  Text(
-                    'إحصائيات البيانات',
-                    style: TextStyle(
-                      fontSize: 15.5,
-                      fontWeight: FontWeight.w700,
-                      color: p.textPrimary,
-                    ),
+                  Row(
+                    children: [
+                      _iconBox(
+                          Icons.pie_chart_outline_rounded, p.accentSecondary, p),
+                      const SizedBox(width: 10),
+                      Text(
+                        'إحصائيات البيانات',
+                        style: TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w700,
+                          color: p.textPrimary,
+                        ),
+                      ),
+                    ],
                   ),
+                  if (cap.hasTrafficClear)
+                    _editActionPill(
+                      label: 'تصفير العداد',
+                      icon: Icons.cleaning_services_rounded,
+                      p: p,
+                      onTap: () async {
+                        final ok =
+                            await widget.controller.clearTrafficCounter();
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                ok
+                                    ? 'تم تصفير عداد إحصائيات البيانات في المودم'
+                                    : 'تعذر تصفير عداد البيانات',
+                              ),
+                            ),
+                          );
+                        }
+                      },
+                    ),
                 ],
               ),
               const SizedBox(height: 12),
@@ -332,7 +368,7 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
                       icon: Icons.arrow_downward_rounded,
                       color: p.success,
                       value: ModemStatus.formatBytesArabicDetailed(s.rxBytes),
-                      label: 'تم تنزيله',
+                      label: 'تم تنزيله (الجلسة)',
                       sub: s.rxRateBps > 0
                           ? ModemStatus.formatSpeed(s.rxRateBps)
                           : '',
@@ -345,7 +381,7 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
                       icon: Icons.arrow_upward_rounded,
                       color: p.danger,
                       value: ModemStatus.formatBytesArabicDetailed(s.txBytes),
-                      label: 'تم رفعه',
+                      label: 'تم رفعه (الجلسة)',
                       sub: s.txRateBps > 0
                           ? ModemStatus.formatSpeed(s.txRateBps)
                           : '',
@@ -361,9 +397,14 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
                     child: _statMiniCard(
                       icon: Icons.sync_rounded,
                       color: p.info,
-                      value:
-                          ModemStatus.formatBytesArabicDetailed(s.totalBytes),
-                      label: 'إجمالي البيانات',
+                      value: ModemStatus.formatBytesArabicDetailed(
+                        s.monthlyTotalBytes > 0
+                            ? s.monthlyTotalBytes
+                            : s.totalBytes,
+                      ),
+                      label: s.monthlyTotalBytes > 0
+                          ? 'إجمالي الشهر التراكمي'
+                          : 'إجمالي الجلسة',
                       sub: '',
                       p: p,
                     ),
@@ -388,7 +429,7 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
         ),
       ],
 
-      // 3. إدارة الأجهزة المتصلة والسابقة والمحظورة (تظهر فقط عند دعم المودم لها)
+      // 3. إدارة الأجهزة المتصلة والسابقة والمحظورة
       if (cap.hasConnectedDevices || cap.hasDeviceBlock) ...[
         const SizedBox(height: 14),
         Container(
@@ -411,6 +452,57 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
       BuildContext context, ModemStatus s, dynamic p) {
     final cap = s.capabilities;
     return [
+      // Card 0: اتصال الشبكة الخلوية (ON / OFF)
+      if (cap.hasCellularSwitch) ...[
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: p.bgCard,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: p.borderSubtle.withOpacity(0.75)),
+          ),
+          child: Row(
+            children: [
+              _iconBox(
+                Icons.swap_vert_circle_rounded,
+                s.wanConnected ? p.success : p.textSecondary,
+                p,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'اتصال بيانات الشبكة (4G WAN)',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: p.textPrimary,
+                      ),
+                    ),
+                    Text(
+                      s.wanConnected
+                          ? 'متصل بالإنترنت ${s.wanIp != "-" ? "• ${s.wanIp}" : ""}'
+                          : 'مفصول حالياً عن برج البيانات',
+                      style: TextStyle(fontSize: 11.5, color: p.textSecondary),
+                    ),
+                  ],
+                ),
+              ),
+              Switch(
+                value: s.wanConnected,
+                activeColor: p.success,
+                onChanged: widget.controller.isBusyAction
+                    ? null
+                    : (val) => widget.controller.toggleMobileData(val),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+      ],
+
       if (s.ssid.isNotEmpty || cap.hasWifiEdit) ...[
         Container(
           padding: const EdgeInsets.all(16),
@@ -430,7 +522,9 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
                       _iconBox(Icons.wifi_rounded, p.accentSecondary, p),
                       const SizedBox(width: 10),
                       Text(
-                        'معلومات الواي فاي',
+                        cap.hasDualBandWifi
+                            ? 'شبكات الواي فاي (2.4G / 5G)'
+                            : 'معلومات الواي فاي',
                         style: TextStyle(
                           fontSize: 15.5,
                           fontWeight: FontWeight.w700,
@@ -452,7 +546,9 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
               if (s.ssid.isNotEmpty) ...[
                 const SizedBox(height: 16),
                 _wifiInfoField(
-                  title: 'اسم الشبكة (SSID)',
+                  title: cap.hasDualBandWifi
+                      ? 'اسم شبكة 2.4GHz (SSID)'
+                      : 'اسم الشبكة (SSID)',
                   value: s.ssid,
                   trailing: IconButton(
                     onPressed: () {
@@ -463,6 +559,28 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
                     },
                     icon: Icon(Icons.copy_rounded,
                         size: 18, color: p.textSecondary),
+                  ),
+                  p: p,
+                ),
+              ],
+              if (cap.hasDualBandWifi && s.ssid5g.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                _wifiInfoField(
+                  title: 'اسم شبكة 5GHz / 5.8GHz (SSID)',
+                  value: s.ssid5g,
+                  trailing: TextButton(
+                    onPressed: () => showWifiQuickModal(
+                      context,
+                      widget.controller,
+                      initial5g: true,
+                    ),
+                    child: Text(
+                      'تعديل 5G',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: p.accentSecondary,
+                      ),
+                    ),
                   ),
                   p: p,
                 ),
@@ -520,7 +638,7 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
         ),
       ],
 
-      // Card 2: إعدادات الأبراج والنطاقات (تظهر فقط عند دعم المودم لتثبيت الترددات)
+      // Card 2: إعدادات الأبراج والنطاقات
       if (cap.hasBandLock) ...[
         const SizedBox(height: 14),
         InkWell(
@@ -542,7 +660,7 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'إعدادات الأبراج والنطاقات',
+                        'إعدادات الأبراج وتثبيت الترددات',
                         style: TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w700,
@@ -551,7 +669,7 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
                       ),
                       Text(
                         s.isManualBand
-                            ? 'وضع الاختيار اليدوي لنطاق مفعل (${s.selectedBands.join(", ")})'
+                            ? 'مثبت يدوياً على (${s.selectedBands.join(", ")})'
                             : 'وضع الاختيار التلقائي للأبراج مفعل',
                         style:
                             TextStyle(fontSize: 11.5, color: p.textSecondary),
@@ -584,10 +702,61 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
           ),
         ),
       ],
+
+      // Card 3: إعدادات نقطة الوصول (APN)
+      if (cap.hasApnSettings) ...[
+        const SizedBox(height: 14),
+        InkWell(
+          borderRadius: BorderRadius.circular(20),
+          onTap: () => showApnConfigModal(context, widget.controller),
+          child: Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: p.bgCard,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: p.borderSubtle.withOpacity(0.75)),
+            ),
+            child: Row(
+              children: [
+                _iconBox(Icons.hub_outlined, p.info, p),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'إعدادات نقطة الوصول (APN)',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: p.textPrimary,
+                        ),
+                      ),
+                      Text(
+                        s.apnName.isNotEmpty
+                            ? 'نقطة الوصول النشطة: ${s.apnName}'
+                            : 'تعديل أو ضبط نقطة الوصول للشبكة',
+                        style:
+                            TextStyle(fontSize: 11.5, color: p.textSecondary),
+                      ),
+                    ],
+                  ),
+                ),
+                _editActionPill(
+                  label: 'ضبط',
+                  icon: Icons.edit_rounded,
+                  p: p,
+                  onTap: () => showApnConfigModal(context, widget.controller),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
     ];
   }
 
-  // --- Sub-Tab 2: التحكم (يظهر فقط عند دعم تحديد السرعة) ---
+  // --- Sub-Tab 2: التحكم (تحديد السرعة) ---
   List<Widget> _buildControlSettings(
       BuildContext context, ModemStatus s, dynamic p) {
     if (!s.capabilities.hasSpeedLimit) return const [];
@@ -610,7 +779,7 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
                     _iconBox(Icons.speed_rounded, p.success, p),
                     const SizedBox(width: 10),
                     Text(
-                      'سرعة الانترنت',
+                      'إعداد حدود السرعة',
                       style: TextStyle(
                         fontSize: 15.5,
                         fontWeight: FontWeight.w700,
@@ -655,8 +824,8 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
                         ),
                         Text(
                           s.speedLimitEnabled
-                              ? 'نشط: تنزيل ${s.downloadLimitMbps}M / رفع ${s.uploadLimitMbps}M'
-                              : 'تحديد السرعة غير نشط',
+                              ? 'مفعل: الحد الأقصى ${s.downloadLimitMbps} Mbps'
+                              : 'تحديد السرعة غير مفعل',
                           style: TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.w700,
@@ -680,6 +849,40 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
       BuildContext context, ModemStatus s, dynamic p) {
     final cap = s.capabilities;
     return [
+      if (s.dhcpStartIp.isNotEmpty && s.dhcpEndIp.isNotEmpty) ...[
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: p.bgCard,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: p.borderSubtle.withOpacity(0.75)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  _iconBox(Icons.router_outlined, p.info, p),
+                  const SizedBox(width: 10),
+                  Text(
+                    'الشبكة المحلية و DHCP',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: p.textPrimary,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              _detailRow('عنوان بوابة المودم', s.lanIp, p),
+              _detailRow('بداية نطاق DHCP', s.dhcpStartIp, p),
+              _detailRow('نهاية نطاق DHCP', s.dhcpEndIp, p),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+      ],
       if (cap.hasAdminPassword) ...[
         Container(
           padding: const EdgeInsets.all(16),

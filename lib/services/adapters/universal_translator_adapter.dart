@@ -820,7 +820,6 @@ class UniversalTranslatorAdapter implements ModemAdapter {
   Future<void> _ensurePostLoginScan() async {
     if (_didPostLoginScan) return;
     _didPostLoginScan = true;
-    final _ = _sessionStart; // preserve field compatibility
     try {
       final pages = await Future.wait([
         _client

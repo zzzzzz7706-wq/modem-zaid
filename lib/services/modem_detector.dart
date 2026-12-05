@@ -520,7 +520,7 @@ class ModemDetector {
 
     // 2. Fast-path: check the active Wi-Fi gateway FIRST without waiting on 18 other subnets!
     final primary = hasCustom
-        ? (preferredIp ?? '').trim()
+        ? preferredIp.trim()
         : (wifi.gateway.isNotEmpty
             ? wifi.gateway
             : (candidates.isNotEmpty ? candidates.first : ''));

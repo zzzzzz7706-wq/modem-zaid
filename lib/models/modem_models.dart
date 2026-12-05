@@ -76,7 +76,10 @@ class ModemIdentity {
 
 class ModemCapabilities {
   final bool hasBattery;
+  final bool hasDataUsage;
+  final bool hasUptime;
   final bool hasSignalMetrics;
+  final bool hasConnectedDevices;
   final bool hasBandLock;
   final bool hasSpeedLimit;
   final bool hasWifiEdit;
@@ -91,20 +94,23 @@ class ModemCapabilities {
   final bool hasSms;
 
   const ModemCapabilities({
-    this.hasBattery = true,
-    this.hasSignalMetrics = true,
-    this.hasBandLock = true,
-    this.hasSpeedLimit = true,
-    this.hasWifiEdit = true,
-    this.hasMaxClients = true,
-    this.hasHideSsid = true,
-    this.hasLcdQrToggle = true,
-    this.hasDeviceBlock = true,
-    this.hasDeviceRename = true,
-    this.hasReboot = true,
-    this.hasPowerOff = true,
-    this.hasAdminPassword = true,
-    this.hasSms = true,
+    this.hasBattery = false,
+    this.hasDataUsage = true,
+    this.hasUptime = true,
+    this.hasSignalMetrics = false,
+    this.hasConnectedDevices = true,
+    this.hasBandLock = false,
+    this.hasSpeedLimit = false,
+    this.hasWifiEdit = false,
+    this.hasMaxClients = false,
+    this.hasHideSsid = false,
+    this.hasLcdQrToggle = false,
+    this.hasDeviceBlock = false,
+    this.hasDeviceRename = false,
+    this.hasReboot = false,
+    this.hasPowerOff = false,
+    this.hasAdminPassword = false,
+    this.hasSms = false,
   });
 }
 

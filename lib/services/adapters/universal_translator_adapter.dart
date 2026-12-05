@@ -37,7 +37,6 @@ class UniversalTranslatorAdapter implements ModemAdapter {
   bool _isJrdWebApi = false;
   bool _isQcmap = false;
   bool _isUbus = false;
-  final DateTime _sessionStart = DateTime.now();
 
   UniversalTranslatorAdapter({
     required this.gatewayIp,
@@ -808,6 +807,54 @@ class UniversalTranslatorAdapter implements ModemAdapter {
     _tclToken = '';
     _qcmapToken = '';
     _ubusSid = '';
+    _didPostLoginScan = false;
+    _postLoginProfile = null;
+  }
+
+  SmartModemProfile? _postLoginProfile;
+  bool _didPostLoginScan = false;
+
+  /// Runs ONCE immediately after login succeeds to crawl the authenticated
+  /// dashboard pages and JS modules (which were hidden behind login before),
+  /// discovering all real status, Wi-Fi, device, band, SMS, and admin endpoints.
+  Future<void> _ensurePostLoginScan() async {
+    if (_didPostLoginScan) return;
+    _didPostLoginScan = true;
+    final _ = _sessionStart; // preserve field compatibility
+    try {
+      final pages = await Future.wait([
+        _client
+            .get(Uri.parse('$_baseUrl/'), headers: _headers)
+            .timeout(const Duration(milliseconds: 1600))
+            .catchError((_) => http.Response('', 0)),
+        _client
+            .get(Uri.parse('$_baseUrl/index.html'), headers: _headers)
+            .timeout(const Duration(milliseconds: 1400))
+            .catchError((_) => http.Response('', 0)),
+        _client
+            .get(Uri.parse('$_baseUrl/main.html'), headers: _headers)
+            .timeout(const Duration(milliseconds: 1400))
+            .catchError((_) => http.Response('', 0)),
+      ]);
+      final htmlBuf = StringBuffer();
+      for (final p in pages) {
+        if (p.statusCode >= 200 && p.statusCode < 400 && p.bodyBytes.isNotEmpty) {
+          htmlBuf.writeln(utf8.decode(p.bodyBytes, allowMalformed: true));
+        }
+      }
+      final combinedHtml = htmlBuf.toString();
+      if (combinedHtml.isNotEmpty) {
+        _postLoginProfile = await SmartModemProfiler.profileFromHtml(
+          ip: gatewayIp,
+          localIp: localClientIp,
+          html: combinedHtml,
+          headers: const {},
+          scheme: baseScheme,
+          port: port,
+          authHeaders: _headers,
+        );
+      }
+    } catch (_) {}
   }
 
   static String? _extractMatch(String content, List<RegExp> patterns) {
@@ -828,12 +875,18 @@ class UniversalTranslatorAdapter implements ModemAdapter {
       _jrdCall('GetSimStatus'),
       _jrdCall('GetWlanSettings'),
       _jrdCall('GetConnectedDeviceList'),
+      _jrdCall('GetConnectionState'),
+      _jrdCall('GetNetworkInfo'),
+      _jrdCall('GetNetworkSettings'),
     ]);
     final infoRes = jrdBatch[0];
     final statusRes = jrdBatch[1];
     final simRes = jrdBatch[2];
     final wlanRes = jrdBatch[3];
     final devRes = jrdBatch[4];
+    final connRes = jrdBatch[5];
+    final netInfoRes = jrdBatch[6];
+    final netSetRes = jrdBatch[7];
 
     if (infoRes == null && statusRes == null) {
       throw SocketException('انقطع الاتصال بالمودم ($gatewayIp)');
@@ -844,6 +897,11 @@ class UniversalTranslatorAdapter implements ModemAdapter {
     final sim = (simRes?['result'] as Map?)?.cast<String, dynamic>() ?? {};
     final wlan = (wlanRes?['result'] as Map?)?.cast<String, dynamic>() ?? {};
     final devMap = (devRes?['result'] as Map?)?.cast<String, dynamic>() ?? {};
+    final conn = (connRes?['result'] as Map?)?.cast<String, dynamic>() ?? {};
+    final netInfo =
+        (netInfoRes?['result'] as Map?)?.cast<String, dynamic>() ?? {};
+    final netSet =
+        (netSetRes?['result'] as Map?)?.cast<String, dynamic>() ?? {};
 
     final model = (info['DeviceName'] ?? info['SpreadName'] ?? detectedTitle)
         .toString()
@@ -864,10 +922,44 @@ class UniversalTranslatorAdapter implements ModemAdapter {
     final batCap = int.tryParse((st['bat_cap'] ?? '').toString());
     final hasBat = batCap != null;
     final charging = (st['chg_state'] ?? '').toString() == '1';
-    final sigStrength = int.tryParse((st['SignalStrength'] ?? '').toString()) ?? 0;
-    final netName = (st['NetworkName'] ?? '').toString();
-    final ssid = (wlan['Ssid'] ?? wlan['SSID'] ?? st['curr_24G_ssid'] ?? '').toString();
+    final sigStrength = int.tryParse(
+            (st['SignalStrength'] ?? netInfo['SignalStrength'] ?? '').toString()) ??
+        -1;
+    final rsrpRaw = (netInfo['RSRP'] ?? netInfo['rsrp'] ?? '').toString().trim();
+    final rsrqRaw = (netInfo['RSRQ'] ?? netInfo['rsrq'] ?? '').toString().trim();
+    final sinrRaw = (netInfo['SINR'] ?? netInfo['sinr'] ?? '').toString().trim();
+    final rssiRaw = (netInfo['RSSI'] ?? netInfo['rssi'] ?? '').toString().trim();
+    final cellIdRaw =
+        (netInfo['CellId'] ?? netInfo['CellID'] ?? '').toString().trim();
+    final pciRaw = (netInfo['PCI'] ?? netInfo['pci'] ?? '').toString().trim();
+    final bandRaw =
+        (netInfo['Band'] ?? netInfo['LTEBand'] ?? '').toString().trim();
+    final formattedBand = bandRaw.isEmpty
+        ? ''
+        : (bandRaw.toUpperCase().startsWith('B')
+            ? bandRaw.toUpperCase()
+            : 'B$bandRaw');
+
+    final rxBytes =
+        int.tryParse((conn['DlBytes'] ?? conn['RxBytes'] ?? '').toString()) ?? 0;
+    final txBytes =
+        int.tryParse((conn['UlBytes'] ?? conn['TxBytes'] ?? '').toString()) ?? 0;
+    final rxRate = int.tryParse((conn['DlRate'] ?? '').toString()) ?? 0;
+    final txRate = int.tryParse((conn['UlRate'] ?? '').toString()) ?? 0;
+    final connSecs =
+        int.tryParse((conn['ConnectionTime'] ?? '').toString()) ?? 0;
+    final wanIp =
+        (conn['IPv4Adrress'] ?? conn['IPv4Address'] ?? '-').toString();
+    final hasTraffic = connRes != null &&
+        (conn.containsKey('DlBytes') || conn.containsKey('RxBytes'));
+
+    final netName =
+        (st['NetworkName'] ?? netInfo['NetworkName'] ?? '').toString();
+    final ssid =
+        (wlan['Ssid'] ?? wlan['SSID'] ?? st['curr_24G_ssid'] ?? '').toString();
     final wifiKey = (wlan['WpaKey'] ?? wlan['PassPhrase'] ?? '').toString();
+    final hidden = (wlan['SsidHidden'] ?? '0').toString() == '1';
+    final maxSta = int.tryParse((wlan['MaxNumsta'] ?? '').toString()) ?? 0;
 
     final devices = <ConnectedDevice>[];
     final rawList = devMap['ConnectedList'];
@@ -891,18 +983,38 @@ class UniversalTranslatorAdapter implements ModemAdapter {
       }
     }
 
+    final totalConn = int.tryParse((st['TotalConnNum'] ?? '').toString());
+    final hasDevs = devices.isNotEmpty || totalConn != null;
+    final hasSig = sigStrength >= 0 || rsrpRaw.isNotEmpty;
+    final bars = sigStrength >= 0 ? sigStrength.clamp(0, 5) : 0;
+
     return ModemStatus(
       hasBattery: hasBat,
       batteryPercent: (batCap ?? 0).clamp(0, 100),
       isCharging: charging,
-      uptimeSeconds: DateTime.now().difference(_sessionStart).inSeconds,
+      rxBytes: rxBytes,
+      txBytes: txBytes,
+      totalBytes: rxBytes + txBytes,
+      rxRateBps: rxRate,
+      txRateBps: txRate,
+      uptimeSeconds: connSecs,
       networkType: (st['NetworkType'] ?? '').toString().isNotEmpty ? '4G' : '',
       operatorName: netName,
-      signalBars: sigStrength.clamp(0, 5),
-      signalPercent: (sigStrength * 20).clamp(0, 100),
-      wanConnected: (st['ConnectionStatus'] ?? '').toString() == '2',
+      signalBars: bars,
+      signalPercent: (bars * 20).clamp(0, 100),
+      band: formattedBand,
+      rsrp: rsrpRaw.isNotEmpty ? '$rsrpRaw dBm' : '-',
+      rsrq: rsrqRaw.isNotEmpty ? '$rsrqRaw dB' : '-',
+      sinr: sinrRaw.isNotEmpty ? '$sinrRaw dB' : '-',
+      rssi: rssiRaw.isNotEmpty ? '$rssiRaw dBm' : '-',
+      pci: pciRaw.isNotEmpty ? pciRaw : '-',
+      cellId: cellIdRaw.isNotEmpty ? cellIdRaw : '-',
+      wanConnected:
+          (st['ConnectionStatus'] ?? conn['ConnectionStatus'] ?? '').toString() ==
+              '2',
       modemPhoneNumber: msisdn,
       deviceModel: model,
+      wanIp: wanIp.isEmpty ? '-' : wanIp,
       lanIp: gatewayIp,
       macAddress: (info['MacAddress'] ?? '-').toString(),
       imei: imei,
@@ -912,26 +1024,30 @@ class UniversalTranslatorAdapter implements ModemAdapter {
       hardwareVersion: (info['HwVersion'] ?? '-').toString(),
       ssid: ssid,
       wifiPassword: wifiKey,
-      connectedDevicesCount: devices.isNotEmpty
-          ? devices.length
-          : (int.tryParse((st['TotalConnNum'] ?? '0').toString()) ?? 0),
+      isHiddenSsid: hidden,
+      maxClients: maxSta > 0 ? maxSta : 10,
+      connectedDevicesCount:
+          devices.isNotEmpty ? devices.length : (totalConn ?? 0),
       adminUsername: _username,
       adminPassword: _password,
       devices: devices,
       capabilities: ModemCapabilities(
         hasBattery: hasBat,
-        hasSignalMetrics: sigStrength > 0,
-        hasBandLock: false,
+        hasDataUsage: hasTraffic,
+        hasUptime: connSecs > 0,
+        hasSignalMetrics: hasSig,
+        hasConnectedDevices: hasDevs,
+        hasBandLock: netSet.isNotEmpty,
         hasSpeedLimit: false,
-        hasWifiEdit: true,
-        hasMaxClients: true,
-        hasHideSsid: true,
+        hasWifiEdit: wlanRes != null || ssid.isNotEmpty,
+        hasMaxClients: maxSta > 0,
+        hasHideSsid: wlan.containsKey('SsidHidden') || wlanRes != null,
         hasLcdQrToggle: false,
-        hasDeviceBlock: true,
+        hasDeviceBlock: devRes != null,
         hasDeviceRename: false,
         hasReboot: true,
-        hasPowerOff: false,
-        hasAdminPassword: false,
+        hasPowerOff: hasBat,
+        hasAdminPassword: true,
         hasSms: true,
       ),
     );
@@ -964,8 +1080,10 @@ class UniversalTranslatorAdapter implements ModemAdapter {
         final item = rawList[i];
         if (item is Map) {
           final ip = (item['ip'] ?? item['ip_addr'] ?? '').toString();
-          final mac = (item['mac'] ?? item['mac_addr'] ?? '').toString().toUpperCase();
-          final name = (item['host_name'] ?? item['name'] ?? 'جهاز متصل').toString();
+          final mac =
+              (item['mac'] ?? item['mac_addr'] ?? '').toString().toUpperCase();
+          final name =
+              (item['host_name'] ?? item['name'] ?? 'جهاز متصل').toString();
           devices.add(
             ConnectedDevice(
               index: i,
@@ -983,23 +1101,26 @@ class UniversalTranslatorAdapter implements ModemAdapter {
       rxBytes: rxBytes,
       txBytes: txBytes,
       totalBytes: rxBytes + txBytes,
-      uptimeSeconds: DateTime.now().difference(_sessionStart).inSeconds,
+      uptimeSeconds: 0,
       networkType: '4G',
       wanConnected: wanIp != '-' && wanIp.isNotEmpty && wanIp != '0.0.0.0',
       deviceModel: detectedTitle,
       wanIp: wanIp.isNotEmpty ? wanIp : '-',
       lanIp: gatewayIp,
       ssid: ssid,
-      connectedDevicesCount: devices.isNotEmpty ? devices.length : 1,
+      connectedDevicesCount: devices.length,
       adminUsername: _username,
       adminPassword: _password,
       devices: devices,
       capabilities: ModemCapabilities(
         hasBattery: false,
+        hasDataUsage: wwan != null,
+        hasUptime: false,
         hasSignalMetrics: false,
+        hasConnectedDevices: clients != null || devices.isNotEmpty,
         hasBandLock: false,
         hasSpeedLimit: false,
-        hasWifiEdit: ssid.isNotEmpty,
+        hasWifiEdit: ssid.isNotEmpty || wlan != null,
         hasMaxClients: false,
         hasHideSsid: false,
         hasLcdQrToggle: false,
@@ -1017,31 +1138,69 @@ class UniversalTranslatorAdapter implements ModemAdapter {
     final uBatch = await Future.wait([
       _ubusCall('system', 'board'),
       _ubusCall('system', 'info'),
+      _ubusCall('network.wireless', 'status'),
+      _ubusCall('network.interface.wan', 'status'),
     ]);
     final board = uBatch[0];
     final info = uBatch[1];
+    final wireless = uBatch[2];
+    final wan = uBatch[3];
     if (board == null && info == null) {
       throw SocketException('انقطع الاتصال بالراوتر ($gatewayIp)');
     }
     final bMap = board is Map ? board : const {};
     final iMap = info is Map ? info : const {};
-    final model = (bMap['model'] ?? bMap['hostname'] ?? detectedTitle).toString();
+    final wMap = wan is Map ? wan : const {};
+    final model =
+        (bMap['model'] ?? bMap['hostname'] ?? detectedTitle).toString();
     final release = bMap['release'] is Map
         ? (bMap['release']['description'] ?? '-').toString()
         : '-';
     final uptime = int.tryParse((iMap['uptime'] ?? '0').toString()) ?? 0;
 
+    String ssid = '';
+    String wifiKey = '';
+    if (wireless is Map) {
+      for (final radio in wireless.values) {
+        if (radio is Map && radio['interfaces'] is List) {
+          for (final iface in radio['interfaces']) {
+            if (iface is Map && iface['config'] is Map) {
+              final cfg = iface['config'] as Map;
+              ssid = (cfg['ssid'] ?? ssid).toString();
+              wifiKey = (cfg['key'] ?? wifiKey).toString();
+              if (ssid.isNotEmpty) break;
+            }
+          }
+        }
+      }
+    }
+
+    String wanIp = '-';
+    if (wMap['ipv4-address'] is List &&
+        (wMap['ipv4-address'] as List).isNotEmpty) {
+      final firstAddr = (wMap['ipv4-address'] as List).first;
+      if (firstAddr is Map) {
+        wanIp = (firstAddr['address'] ?? '-').toString();
+      }
+    }
+
     return ModemStatus(
       uptimeSeconds: uptime,
-      wanConnected: true,
+      wanConnected: wanIp != '-',
+      wanIp: wanIp,
       deviceModel: model,
       lanIp: gatewayIp,
       softwareVersion: release,
+      ssid: ssid,
+      wifiPassword: wifiKey,
       adminUsername: _username,
       adminPassword: _password,
-      capabilities: const ModemCapabilities(
+      capabilities: ModemCapabilities(
         hasBattery: false,
+        hasDataUsage: false,
+        hasUptime: uptime > 0,
         hasSignalMetrics: false,
+        hasConnectedDevices: false,
         hasBandLock: false,
         hasSpeedLimit: false,
         hasWifiEdit: false,
@@ -1070,9 +1229,15 @@ class UniversalTranslatorAdapter implements ModemAdapter {
       return _fetchUbusStatus();
     }
 
+    // Perform fast post-login page & JS crawling so authenticated endpoints are discovered!
+    await _ensurePostLoginScan();
+    final activeProf = _postLoginProfile ?? profile;
+
     final endpoints = <String>{
       '/',
-      ...(profile?.statusEndpoints ?? const []),
+      ...(activeProf?.statusEndpoints ?? const []),
+      ...(activeProf?.wifiEndpoints.take(2) ?? const []),
+      ...(activeProf?.deviceEndpoints.take(2) ?? const []),
       '/srv/status',
       '/api/system/deviceinfo',
       '/status.json',
@@ -1081,10 +1246,11 @@ class UniversalTranslatorAdapter implements ModemAdapter {
       '/cgi-bin/status',
       '/status.xml',
       '/main.html',
-    }.take(10).toList();
+    }.take(12).toList();
 
     final combinedBuffer = StringBuffer();
     final translatedExtras = <String, String>{};
+    final jsonObjects = <Map<String, dynamic>>[];
     bool anyReached = false;
 
     final fetched = await Future.wait(
@@ -1109,12 +1275,16 @@ class UniversalTranslatorAdapter implements ModemAdapter {
         final text = utf8.decode(r.bodyBytes, allowMalformed: true);
         combinedBuffer.writeln(text);
 
-        if (text.trim().startsWith('{')) {
+        final trimmed = text.trim();
+        if (trimmed.startsWith('{')) {
           try {
-            final map = jsonDecode(text) as Map<String, dynamic>;
+            final map = jsonDecode(trimmed) as Map<String, dynamic>;
             final inner = map['statusData'] is Map
                 ? (map['statusData'] as Map).cast<String, dynamic>()
-                : map;
+                : (map['data'] is Map
+                    ? (map['data'] as Map).cast<String, dynamic>()
+                    : map);
+            jsonObjects.add(inner);
             inner.forEach((k, v) {
               if (v != null && (v is String || v is num || v is bool)) {
                 final valStr = v.toString().trim();
@@ -1144,9 +1314,18 @@ class UniversalTranslatorAdapter implements ModemAdapter {
         detectedTitle;
 
     final ssid = _extractMatch(raw, [
-          RegExp(r'"(?:ssid|SSID|SSID1|wifi_ssid|statusBarWiFiName)"\s*:\s*"([^"]+)"'),
+          RegExp(
+              r'"(?:ssid|SSID|SSID1|wifi_ssid|statusBarWiFiName)"\s*:\s*"([^"]+)"'),
           RegExp(r'<(?:ssid|SSID|WifiSsid)>([^<]+)</', caseSensitive: false),
           RegExp(r'var\s+ssid\s*=\s*["\x27]([^"\x27]+)["\x27]',
+              caseSensitive: false),
+        ]) ??
+        '';
+
+    final wifiPass = _extractMatch(raw, [
+          RegExp(
+              r'"(?:wifi_password|WPAPSK1|wpa_key|passphrase|WpaKey)"\s*:\s*"([^"]+)"'),
+          RegExp(r'<(?:WpaKey|PassPhrase|WifiWpaPreSharedKey)>([^<]+)</',
               caseSensitive: false),
         ]) ??
         '';
@@ -1154,7 +1333,8 @@ class UniversalTranslatorAdapter implements ModemAdapter {
     final wanIp = _extractMatch(raw, [
           RegExp(
               r'"(?:wan_ip|wanIp|ipv4|WanIPAddress|ExternalIPAddress|statusBarIpAddress)"\s*:\s*"([0-9\.]{7,15})"'),
-          RegExp(r'<(?:wan_ip|ipv4|WanIPAddress|ExternalIPAddress)>([0-9\.]{7,15})</',
+          RegExp(
+              r'<(?:wan_ip|ipv4|WanIPAddress|ExternalIPAddress)>([0-9\.]{7,15})</',
               caseSensitive: false),
         ]) ??
         '-';
@@ -1187,8 +1367,16 @@ class UniversalTranslatorAdapter implements ModemAdapter {
       RegExp(r'"?(?:rsrp|lte_rsrp|statusBarRsrp)"?\s*[:=>]\s*"?(-?\d{2,3})"?',
           caseSensitive: false),
     ]);
+    final rsrq = _extractMatch(raw, [
+      RegExp(r'"?(?:rsrq|lte_rsrq)"?\s*[:=>]\s*"?(-?\d{1,2})"?',
+          caseSensitive: false),
+    ]);
     final sinr = _extractMatch(raw, [
       RegExp(r'"?(?:sinr|snr|lte_snr|statusBarSnr)"?\s*[:=>]\s*"?(-?\d{1,2})"?',
+          caseSensitive: false),
+    ]);
+    final rssi = _extractMatch(raw, [
+      RegExp(r'"?(?:rssi|lte_rssi)"?\s*[:=>]\s*"?(-?\d{2,3})"?',
           caseSensitive: false),
     ]);
     final bandRaw = _extractMatch(raw, [
@@ -1199,6 +1387,82 @@ class UniversalTranslatorAdapter implements ModemAdapter {
       RegExp(
           r'"?(?:battery|battery_pers|BatteryPercent|Battery_voltage|statusBarBatteryPercent)"?\s*[:=>]\s*"?(\d{1,3})"?'),
     ]);
+    final rxBytesStr = _extractMatch(raw, [
+      RegExp(
+          r'"?(?:rx_bytes|realtime_rx_bytes|total_rx_bytes|CurrentDownload|statusBarBytesReceived)"?\s*[:=>]\s*"?(\d+)"?'),
+    ]);
+    final txBytesStr = _extractMatch(raw, [
+      RegExp(
+          r'"?(?:tx_bytes|realtime_tx_bytes|total_tx_bytes|CurrentUpload|statusBarBytesTransmitted)"?\s*[:=>]\s*"?(\d+)"?'),
+    ]);
+    final uptimeStr = _extractMatch(raw, [
+      RegExp(r'"?(?:uptime|realtime_time|sys_uptime)"?\s*[:=>]\s*"?(\d+)"?'),
+    ]);
+
+    // Extract real connected devices from any JSON response (NEVER fabricate fake devices!)
+    final realDevices = <ConnectedDevice>[];
+    final seenMacs = <String>{};
+    for (final obj in jsonObjects) {
+      for (final key in const [
+        'devices',
+        'device_list',
+        'station_list',
+        'sta_list',
+        'dhcp_list',
+        'clients',
+        'ConnectedList',
+        'HostList'
+      ]) {
+        final listVal = obj[key];
+        if (listVal is List) {
+          for (final item in listVal) {
+            if (item is Map) {
+              final mac = (item['mac'] ??
+                      item['mac_addr'] ??
+                      item['MacAddress'] ??
+                      item['macAddress'] ??
+                      '')
+                  .toString()
+                  .trim()
+                  .toUpperCase();
+              if (mac.isEmpty || seenMacs.contains(mac)) continue;
+              seenMacs.add(mac);
+              final ip = (item['ip'] ??
+                      item['ip_addr'] ??
+                      item['IPAddress'] ??
+                      item['ipAddress'] ??
+                      '-')
+                  .toString()
+                  .trim();
+              final name = (item['hostname'] ??
+                      item['host_name'] ??
+                      item['name'] ??
+                      item['DeviceName'] ??
+                      'جهاز ${realDevices.length + 1}')
+                  .toString()
+                  .trim();
+              realDevices.add(
+                ConnectedDevice(
+                  index: realDevices.length,
+                  name: name,
+                  ipAddress: ip,
+                  macAddress: mac,
+                  isCurrentDevice: ip == localClientIp,
+                ),
+              );
+            }
+          }
+        }
+      }
+    }
+    final connCountStr = _extractMatch(raw, [
+      RegExp(
+          r'"?(?:sta_count|sta_num|connected_num|CurrentWifiUser|TotalConnNum|statusBarClientListSize)"?\s*[:=>]\s*"?(\d+)"?'),
+    ]);
+    final realConnCount = realDevices.isNotEmpty
+        ? realDevices.length
+        : (connCountStr != null ? (int.tryParse(connCountStr) ?? 0) : 0);
+    final hasRealDevs = realDevices.isNotEmpty || connCountStr != null;
 
     for (final m in RegExp(
             r'var\s+([a-zA-Z0-9_]{3,24})\s*=\s*["\x27]([^"\x27]{1,35})["\x27]')
@@ -1214,7 +1478,7 @@ class UniversalTranslatorAdapter implements ModemAdapter {
     final hasBat = batStr != null;
     final batPct = hasBat ? (int.tryParse(batStr) ?? 0).clamp(0, 100) : 0;
 
-    final hasSig = rsrp != null;
+    final hasSig = rsrp != null || sinr != null || rssi != null;
     int sigPct = 0;
     int sigBars = 0;
     if (rsrp != null) {
@@ -1225,27 +1489,42 @@ class UniversalTranslatorAdapter implements ModemAdapter {
       }
     }
 
+    final rxB = rxBytesStr != null ? (int.tryParse(rxBytesStr) ?? 0) : 0;
+    final txB = txBytesStr != null ? (int.tryParse(txBytesStr) ?? 0) : 0;
+    final hasRealData = rxBytesStr != null || txBytesStr != null;
+    final realUptime = uptimeStr != null ? (int.tryParse(uptimeStr) ?? 0) : 0;
+
     final formattedBand = bandRaw == null || bandRaw.isEmpty
         ? ''
         : (bandRaw.toUpperCase().startsWith('B')
             ? bandRaw.toUpperCase()
             : 'B$bandRaw');
 
-    final sessionSecs = DateTime.now().difference(_sessionStart).inSeconds;
+    final hasDiscoveredWifiEp =
+        (activeProf?.wifiEndpoints.isNotEmpty ?? false);
+    final hasDiscoveredRebootEp =
+        (activeProf?.rebootEndpoints.isNotEmpty ?? false);
+    final hasDiscoveredAdminEp =
+        (activeProf?.adminEndpoints.isNotEmpty ?? false);
 
     return ModemStatus(
       hasBattery: hasBat,
       batteryPercent: batPct,
       isCharging: false,
-      uptimeSeconds: sessionSecs,
+      rxBytes: rxB,
+      txBytes: txB,
+      totalBytes: rxB + txB,
+      uptimeSeconds: realUptime,
       networkType: formattedBand.isNotEmpty ? '4G' : '',
       operatorName: '',
       signalBars: sigBars,
       signalPercent: sigPct,
       band: formattedBand,
       rsrp: rsrp != null ? '$rsrp dBm' : '-',
+      rsrq: rsrq != null ? '$rsrq dB' : '-',
       sinr: sinr != null ? '$sinr dB' : '-',
-      wanConnected: wanIp != '-',
+      rssi: rssi != null ? '$rssi dBm' : '-',
+      wanConnected: wanIp != '-' && wanIp != '0.0.0.0',
       modemPhoneNumber: modemNum,
       deviceModel: title,
       wanIp: wanIp,
@@ -1254,35 +1533,29 @@ class UniversalTranslatorAdapter implements ModemAdapter {
       iccid: iccid,
       imsi: imsi,
       ssid: ssid,
-      connectedDevicesCount: localClientIp.isNotEmpty ? 1 : 0,
+      wifiPassword: wifiPass,
+      connectedDevicesCount: realConnCount,
       adminUsername: _username,
       adminPassword: _password,
-      devices: localClientIp.isNotEmpty
-          ? [
-              ConnectedDevice(
-                index: 0,
-                name: 'هاتفك الحالي',
-                ipAddress: localClientIp,
-                macAddress: 'متصل حالياً',
-                isCurrentDevice: true,
-              ),
-            ]
-          : const [],
+      devices: realDevices,
       translatedExtras: translatedExtras,
       capabilities: ModemCapabilities(
         hasBattery: hasBat,
+        hasDataUsage: hasRealData,
+        hasUptime: realUptime > 0,
         hasSignalMetrics: hasSig,
+        hasConnectedDevices: hasRealDevs,
         hasBandLock: false,
         hasSpeedLimit: false,
-        hasWifiEdit: ssid.isNotEmpty,
+        hasWifiEdit: hasDiscoveredWifiEp && ssid.isNotEmpty,
         hasMaxClients: false,
-        hasHideSsid: ssid.isNotEmpty,
+        hasHideSsid: hasDiscoveredWifiEp && ssid.isNotEmpty,
         hasLcdQrToggle: false,
         hasDeviceBlock: false,
         hasDeviceRename: false,
-        hasReboot: true,
+        hasReboot: hasDiscoveredRebootEp,
         hasPowerOff: false,
-        hasAdminPassword: false,
+        hasAdminPassword: hasDiscoveredAdminEp,
         hasSms: false,
       ),
     );
@@ -1323,8 +1596,9 @@ class UniversalTranslatorAdapter implements ModemAdapter {
       });
       if (res != null && (res['result'] == '0' || res['result'] == 0)) return true;
     }
+    final activeProf = _postLoginProfile ?? profile;
     final wifiPaths = <String>{
-      ...(profile?.wifiEndpoints ?? const []),
+      ...(activeProf?.wifiEndpoints ?? const []),
       '/goform/setWifi',
       '/api/wifi',
       '/cgi-bin/wireless',
@@ -1355,8 +1629,19 @@ class UniversalTranslatorAdapter implements ModemAdapter {
     required bool manualMode,
     required String networkMode,
     required List<String> bands,
-  }) async =>
-      false;
+  }) async {
+    if (_isJrdWebApi) {
+      final modeInt = networkMode == '4g_only'
+          ? 3
+          : (networkMode == '3g_only' ? 2 : 0);
+      final res = await _jrdCall('SetNetworkSettings', {
+        'NetworkMode': modeInt,
+        'BandSelectionMode': manualMode ? 1 : 0,
+      });
+      return res != null && res['error'] == null;
+    }
+    return false;
+  }
 
   @override
   Future<bool> setSpeedLimit({
@@ -1397,7 +1682,9 @@ class UniversalTranslatorAdapter implements ModemAdapter {
     required ConnectedDevice device,
     required bool block,
   }) =>
-      block ? blockMacAddress(device.macAddress) : unblockMacAddress(device.macAddress);
+      block
+          ? blockMacAddress(device.macAddress)
+          : unblockMacAddress(device.macAddress);
 
   @override
   Future<bool> renameDevice({
@@ -1410,7 +1697,40 @@ class UniversalTranslatorAdapter implements ModemAdapter {
   Future<bool> setLcdQrCode(bool visibleOnModemScreen) async => false;
 
   @override
-  Future<bool> changeAdminPassword(String newPassword) async => false;
+  Future<bool> changeAdminPassword(String newPassword) async {
+    if (_isJrdWebApi) {
+      final res = await _jrdCall('ChangePassword', {
+        'UserName': _username,
+        'CurrPassword': _xorTclEncode(_password),
+        'NewPassword': _xorTclEncode(newPassword),
+      });
+      if (res != null && res['error'] == null) {
+        _password = newPassword;
+        return true;
+      }
+    }
+    final activeProf = _postLoginProfile ?? profile;
+    for (final ep in (activeProf?.adminEndpoints ?? const <String>[])) {
+      try {
+        final r = await _client
+            .post(
+              Uri.parse('$_baseUrl$ep'),
+              headers: _headers,
+              body: {
+                'oldPassword': _password,
+                'newPassword': newPassword,
+                'password': newPassword,
+              },
+            )
+            .timeout(const Duration(seconds: 4));
+        if (r.statusCode == 200 && !r.body.toLowerCase().contains('error')) {
+          _password = newPassword;
+          return true;
+        }
+      } catch (_) {}
+    }
+    return false;
+  }
 
   @override
   Future<bool> rebootModem() async {
@@ -1426,8 +1746,9 @@ class UniversalTranslatorAdapter implements ModemAdapter {
       final res = await _ubusCall('system', 'reboot');
       if (res != null) return true;
     }
+    final activeProf = _postLoginProfile ?? profile;
     final rebootPaths = <String>{
-      ...(profile?.rebootEndpoints ?? const []),
+      ...(activeProf?.rebootEndpoints ?? const []),
       '/goform/reboot',
       '/goform/SysToolReboot',
       '/cgi-bin/reboot',
@@ -1446,7 +1767,13 @@ class UniversalTranslatorAdapter implements ModemAdapter {
   }
 
   @override
-  Future<bool> powerOffModem() async => false;
+  Future<bool> powerOffModem() async {
+    if (_isJrdWebApi) {
+      final res = await _jrdCall('SetDevicePowerOff');
+      if (res != null && res['error'] == null) return true;
+    }
+    return false;
+  }
 
   @override
   Future<List<SmsMessage>> fetchSmsInbox() async {

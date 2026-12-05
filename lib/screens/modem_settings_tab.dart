@@ -35,27 +35,46 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
   Widget build(BuildContext context) {
     final p = widget.controller.palette;
     final s = widget.controller.status;
+    final cap = s.capabilities;
+
+    final hasNetworkTab =
+        s.ssid.isNotEmpty || cap.hasWifiEdit || cap.hasBandLock;
+    final hasControlTab = cap.hasSpeedLimit;
+    final hasGeneralTab = cap.hasAdminPassword ||
+        cap.hasLcdQrToggle ||
+        s.ssid.isNotEmpty ||
+        cap.hasReboot ||
+        cap.hasPowerOff;
+
+    final availableTabs = <(int id, IconData icon, String title)>[
+      (0, Icons.info_outline_rounded, 'نظرة سريعة'),
+      if (hasNetworkTab) (1, Icons.wifi_rounded, 'إعدادات الشبكة'),
+      if (hasControlTab) (2, Icons.speed_rounded, 'التحكم'),
+      if (hasGeneralTab) (3, Icons.settings_outlined, 'إعدادات عامة'),
+    ];
+
+    final activeTabId = availableTabs.any((t) => t.$1 == _subTabIndex)
+        ? _subTabIndex
+        : availableTabs.first.$1;
 
     return Column(
       children: [
-        // Top 4 Sub-Tabs matching 00:13 - 00:18 of the video
-        Container(
-          margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
-          decoration: BoxDecoration(
-            color: p.bgCard,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: p.borderSubtle.withOpacity(0.75)),
+        if (availableTabs.length > 1)
+          Container(
+            margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
+            decoration: BoxDecoration(
+              color: p.bgCard,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: p.borderSubtle.withOpacity(0.75)),
+            ),
+            child: Row(
+              children: [
+                for (final t in availableTabs)
+                  _subTabButton(t.$1, activeTabId == t.$1, t.$2, t.$3, p),
+              ],
+            ),
           ),
-          child: Row(
-            children: [
-              _subTabButton(0, Icons.info_outline_rounded, 'نظرة سريعة', p),
-              _subTabButton(1, Icons.wifi_rounded, 'إعدادات الشبكة', p),
-              _subTabButton(2, Icons.speed_rounded, 'التحكم', p),
-              _subTabButton(3, Icons.settings_outlined, 'إعدادات عامة', p),
-            ],
-          ),
-        ),
         Expanded(
           child: RefreshIndicator(
             color: p.accentPrimary,
@@ -64,10 +83,10 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 108),
               children: [
-                if (_subTabIndex == 0) ..._buildQuickOverview(context, s, p),
-                if (_subTabIndex == 1) ..._buildNetworkSettings(context, s, p),
-                if (_subTabIndex == 2) ..._buildControlSettings(context, s, p),
-                if (_subTabIndex == 3) ..._buildGeneralSettings(context, s, p),
+                if (activeTabId == 0) ..._buildQuickOverview(context, s, p),
+                if (activeTabId == 1) ..._buildNetworkSettings(context, s, p),
+                if (activeTabId == 2) ..._buildControlSettings(context, s, p),
+                if (activeTabId == 3) ..._buildGeneralSettings(context, s, p),
               ],
             ),
           ),
@@ -76,8 +95,8 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
     );
   }
 
-  Widget _subTabButton(int index, IconData icon, String title, dynamic p) {
-    final active = _subTabIndex == index;
+  Widget _subTabButton(
+      int index, bool active, IconData icon, String title, dynamic p) {
     return Expanded(
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
@@ -118,11 +137,26 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
     );
   }
 
-  // --- Sub-Tab 0: نظرة سريعة (00:13 - 00:15) ---
+  static bool _hasRealVal(String v) {
+    final t = v.trim();
+    return t.isNotEmpty &&
+        t != '-' &&
+        t != 'غير متاح' &&
+        t != '0.0.0.0' &&
+        t.toLowerCase() != 'null' &&
+        t.toLowerCase() != 'na';
+  }
+
+  // --- Sub-Tab 0: نظرة سريعة ---
   List<Widget> _buildQuickOverview(
       BuildContext context, ModemStatus s, dynamic p) {
+    final cap = s.capabilities;
+    final modelVal = widget.controller.identity.modelName.isNotEmpty
+        ? widget.controller.identity.modelName
+        : s.deviceModel;
+
     return [
-      // 1. Expandable معلومات الجهاز
+      // 1. Expandable معلومات الجهاز (يعرض الحقول الحقيقية المتوفرة فقط بدون شرطات وهمية)
       Container(
         decoration: BoxDecoration(
           color: p.bgCard,
@@ -184,35 +218,31 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
                 padding: const EdgeInsets.all(16),
                 child: Column(
                   children: [
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 5),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            'رقم خدمة يمن فورجي',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              color: p.textSecondary,
-                            ),
-                          ),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                s.modemPhoneNumber.isNotEmpty
-                                    ? s.modemPhoneNumber
-                                    : 'غير مسجل بالشريحة',
-                                textDirection: TextDirection.ltr,
-                                style: TextStyle(
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w800,
-                                  color: s.modemPhoneNumber.isNotEmpty
-                                      ? p.accentSecondary
-                                      : p.textSecondary,
-                                ),
+                    if (s.modemPhoneNumber.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 5),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              'رقم خدمة يمن فورجي',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: p.textSecondary,
                               ),
-                              if (s.modemPhoneNumber.isNotEmpty) ...[
+                            ),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  s.modemPhoneNumber,
+                                  textDirection: TextDirection.ltr,
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: p.accentSecondary,
+                                  ),
+                                ),
                                 const SizedBox(width: 6),
                                 InkWell(
                                   onTap: () {
@@ -229,33 +259,35 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
                                       size: 16, color: p.accentSecondary),
                                 ),
                               ],
-                            ],
-                          ),
-                        ],
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                    _detailRow(
-                        'طراز المودم',
-                        widget.controller.identity.modelName.isNotEmpty
-                            ? widget.controller.identity.modelName
-                            : (s.deviceModel.isEmpty ? 'غير متاح' : s.deviceModel),
-                        p),
-                    if (widget.controller.identity.vendor.isNotEmpty)
-                      _detailRow('الشركة المصنعة',
-                          widget.controller.identity.vendor, p),
-                    _detailRow(
-                        'مزود الخدمة',
-                        s.operatorName.isEmpty ? 'غير متاح' : s.operatorName,
-                        p),
-                    _detailRow('عنوان المودم (LAN)', s.lanIp, p),
-                    _detailRow('عنوان الشبكة (WAN IP)', s.wanIp, p),
-                    _detailRow('عنوان MAC للمودم', s.macAddress, p),
-                    _detailRow('الرقم التسلسلي للمودم (IMEI)', s.imei, p),
-                    _detailRow('الرقم التسلسلي للشريحة (ICCID)', s.iccid, p),
-                    _detailRow('معرف المشترك الدولي (IMSI)', s.imsi, p),
-                    _detailRow('إصدار النظام', s.softwareVersion, p),
-                    _detailRow('إصدار العتاد', s.hardwareVersion, p),
+                    if (_hasRealVal(modelVal))
+                      _detailRow('طراز المودم', modelVal, p),
+                    if (_hasRealVal(widget.controller.identity.vendor))
+                      _detailRow(
+                          'الشركة المصنعة', widget.controller.identity.vendor, p),
+                    if (_hasRealVal(s.operatorName))
+                      _detailRow('مزود الخدمة', s.operatorName, p),
+                    if (_hasRealVal(s.lanIp))
+                      _detailRow('عنوان المودم (LAN)', s.lanIp, p),
+                    if (_hasRealVal(s.wanIp))
+                      _detailRow('عنوان الشبكة (WAN IP)', s.wanIp, p),
+                    if (_hasRealVal(s.macAddress))
+                      _detailRow('عنوان MAC للمودم', s.macAddress, p),
+                    if (_hasRealVal(s.imei))
+                      _detailRow('الرقم التسلسلي للمودم (IMEI)', s.imei, p),
+                    if (_hasRealVal(s.iccid))
+                      _detailRow('الرقم التسلسلي للشريحة (ICCID)', s.iccid, p),
+                    if (_hasRealVal(s.imsi))
+                      _detailRow('معرف المشترك الدولي (IMSI)', s.imsi, p),
+                    if (_hasRealVal(s.softwareVersion))
+                      _detailRow('إصدار النظام', s.softwareVersion, p),
+                    if (_hasRealVal(s.hardwareVersion))
+                      _detailRow('إصدار العتاد', s.hardwareVersion, p),
                     ...s.translatedExtras.entries
+                        .where((e) => _hasRealVal(e.value))
                         .map((e) => _detailRow(e.key, e.value, p)),
                   ],
                 ),
@@ -264,280 +296,301 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
           ],
         ),
       ),
-      const SizedBox(height: 14),
 
-      // 2. إحصائيات البيانات (00:13 - 00:14)
-      Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: p.bgCard,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: p.borderSubtle.withOpacity(0.75)),
-        ),
-        child: Column(
-          children: [
-            Row(
-              children: [
-                _iconBox(Icons.pie_chart_outline_rounded, p.accentSecondary, p),
-                const SizedBox(width: 10),
-                Text(
-                  'إحصائيات البيانات',
-                  style: TextStyle(
-                    fontSize: 15.5,
-                    fontWeight: FontWeight.w700,
-                    color: p.textPrimary,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Text(
-              'إحصائيات الجلسة الحالية',
-              style: TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w700,
-                color: p.accentSecondary,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: _statMiniCard(
-                    icon: Icons.arrow_downward_rounded,
-                    color: p.success,
-                    value: ModemStatus.formatBytesArabicDetailed(s.rxBytes),
-                    label: 'تم تنزيله',
-                    sub: ModemStatus.formatSpeed(s.rxRateBps),
-                    p: p,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _statMiniCard(
-                    icon: Icons.arrow_upward_rounded,
-                    color: p.danger,
-                    value: ModemStatus.formatBytesArabicDetailed(s.txBytes),
-                    label: 'تم رفعه',
-                    sub: ModemStatus.formatSpeed(s.txRateBps),
-                    p: p,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: _statMiniCard(
-                    icon: Icons.sync_rounded,
-                    color: p.info,
-                    value: ModemStatus.formatBytesArabicDetailed(s.totalBytes),
-                    label: 'إجمالي البيانات',
-                    sub: '',
-                    p: p,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _statMiniCard(
-                    icon: Icons.access_time_rounded,
-                    color: p.warning,
-                    value: s.formattedSessionHours,
-                    label: 'وقت الجلسة',
-                    sub: s.formattedUptimeClock,
-                    p: p,
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-      const SizedBox(height: 14),
-
-      // 3. إدارة الأجهزة المتصلة والسابقة والمحظورة
-      Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: p.bgCard,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: p.borderSubtle.withOpacity(0.75)),
-        ),
-        child: DevicesManagerPanel(
-          controller: widget.controller,
-        ),
-      ),
-    ];
-  }
-
-  // --- Sub-Tab 1: إعدادات الشبكة (00:16) ---
-  List<Widget> _buildNetworkSettings(
-      BuildContext context, ModemStatus s, dynamic p) {
-    return [
-      // Card 1: معلومات الواي فاي
-      Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: p.bgCard,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: p.borderSubtle.withOpacity(0.75)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(
-                  children: [
-                    _iconBox(Icons.wifi_rounded, p.accentSecondary, p),
-                    const SizedBox(width: 10),
-                    Text(
-                      'معلومات الواي فاي',
-                      style: TextStyle(
-                        fontSize: 15.5,
-                        fontWeight: FontWeight.w700,
-                        color: p.textPrimary,
-                      ),
-                    ),
-                  ],
-                ),
-                _editActionPill(
-                  label: 'إعداد',
-                  icon: Icons.edit_rounded,
-                  p: p,
-                  onTap: () => showWifiQuickModal(context, widget.controller),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            _wifiInfoField(
-              title: 'اسم الشبكة (SSID)',
-              value: s.ssid,
-              trailing: IconButton(
-                onPressed: () {
-                  Clipboard.setData(ClipboardData(text: s.ssid));
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('تم نسخ اسم الشبكة')),
-                  );
-                },
-                icon: Icon(Icons.copy_rounded, size: 18, color: p.textSecondary),
-              ),
-              p: p,
-            ),
-            const SizedBox(height: 10),
-            _wifiInfoField(
-              title: 'الحماية والظهور',
-              value:
-                  '${s.securityMode == 'None' ? 'مفتوحة' : 'محمية (${s.securityMode})'} • ${s.isHiddenSsid ? 'مخفية' : 'ظاهرة'}',
-              p: p,
-            ),
-            const SizedBox(height: 10),
-            _wifiInfoField(
-              title: 'كلمة المرور',
-              value: s.wifiPassword.isEmpty
-                  ? '••••••••'
-                  : (_showWifiPassword ? s.wifiPassword : '••••••••••'),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IconButton(
-                    onPressed: () =>
-                        setState(() => _showWifiPassword = !_showWifiPassword),
-                    icon: Icon(
-                      _showWifiPassword
-                          ? Icons.visibility_off_outlined
-                          : Icons.visibility_outlined,
-                      size: 19,
-                      color: p.accentSecondary,
-                    ),
-                  ),
-                  if (s.wifiPassword.isNotEmpty)
-                    IconButton(
-                      onPressed: () {
-                        Clipboard.setData(ClipboardData(text: s.wifiPassword));
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('تم نسخ كلمة المرور')),
-                        );
-                      },
-                      icon: Icon(Icons.copy_rounded,
-                          size: 18, color: p.accentSecondary),
-                    ),
-                ],
-              ),
-              p: p,
-            ),
-          ],
-        ),
-      ),
-      const SizedBox(height: 14),
-
-      // Card 2: إعدادات الأبراج والنطاقات (00:16)
-      InkWell(
-        borderRadius: BorderRadius.circular(20),
-        onTap: () => showBandLockModal(context, widget.controller),
-        child: Container(
+      // 2. إحصائيات البيانات (تظهر فقط إذا كان المودم يوفر عدادات استهلاك حقيقية)
+      if (cap.hasDataUsage) ...[
+        const SizedBox(height: 14),
+        Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             color: p.bgCard,
             borderRadius: BorderRadius.circular(20),
             border: Border.all(color: p.borderSubtle.withOpacity(0.75)),
           ),
-          child: Row(
+          child: Column(
             children: [
-              _iconBox(Icons.cell_tower_rounded, p.accentPrimary, p),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'إعدادات الأبراج والنطاقات',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: p.textPrimary,
+              Row(
+                children: [
+                  _iconBox(
+                      Icons.pie_chart_outline_rounded, p.accentSecondary, p),
+                  const SizedBox(width: 10),
+                  Text(
+                    'إحصائيات البيانات',
+                    style: TextStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w700,
+                      color: p.textPrimary,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: _statMiniCard(
+                      icon: Icons.arrow_downward_rounded,
+                      color: p.success,
+                      value: ModemStatus.formatBytesArabicDetailed(s.rxBytes),
+                      label: 'تم تنزيله',
+                      sub: s.rxRateBps > 0
+                          ? ModemStatus.formatSpeed(s.rxRateBps)
+                          : '',
+                      p: p,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _statMiniCard(
+                      icon: Icons.arrow_upward_rounded,
+                      color: p.danger,
+                      value: ModemStatus.formatBytesArabicDetailed(s.txBytes),
+                      label: 'تم رفعه',
+                      sub: s.txRateBps > 0
+                          ? ModemStatus.formatSpeed(s.txRateBps)
+                          : '',
+                      p: p,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: _statMiniCard(
+                      icon: Icons.sync_rounded,
+                      color: p.info,
+                      value:
+                          ModemStatus.formatBytesArabicDetailed(s.totalBytes),
+                      label: 'إجمالي البيانات',
+                      sub: '',
+                      p: p,
+                    ),
+                  ),
+                  if (cap.hasUptime) ...[
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _statMiniCard(
+                        icon: Icons.access_time_rounded,
+                        color: p.warning,
+                        value: s.formattedSessionHours,
+                        label: 'وقت التشغيل',
+                        sub: s.formattedUptimeClock,
+                        p: p,
                       ),
                     ),
-                    Text(
-                      s.isManualBand
-                          ? 'وضع الاختيار اليدوي لنطاق مفعل (${s.selectedBands.join(", ")})'
-                          : 'وضع الاختيار التلقائي للأبراج مفعل',
-                      style: TextStyle(fontSize: 11.5, color: p.textSecondary),
-                    ),
                   ],
-                ),
+                ],
               ),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: p.accentPrimary.withOpacity(0.2),
-                  borderRadius: BorderRadius.circular(9),
-                ),
-                child: Text(
-                  s.band,
-                  textDirection: TextDirection.ltr,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: p.accentPrimary,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              Icon(Icons.keyboard_arrow_down_rounded, color: p.textSecondary),
             ],
           ),
         ),
-      ),
+      ],
+
+      // 3. إدارة الأجهزة المتصلة والسابقة والمحظورة (تظهر فقط عند دعم المودم لها)
+      if (cap.hasConnectedDevices || cap.hasDeviceBlock) ...[
+        const SizedBox(height: 14),
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: p.bgCard,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: p.borderSubtle.withOpacity(0.75)),
+          ),
+          child: DevicesManagerPanel(
+            controller: widget.controller,
+          ),
+        ),
+      ],
     ];
   }
 
-  // --- Sub-Tab 2: التحكم (00:17) ---
+  // --- Sub-Tab 1: إعدادات الشبكة ---
+  List<Widget> _buildNetworkSettings(
+      BuildContext context, ModemStatus s, dynamic p) {
+    final cap = s.capabilities;
+    return [
+      if (s.ssid.isNotEmpty || cap.hasWifiEdit) ...[
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: p.bgCard,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: p.borderSubtle.withOpacity(0.75)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Row(
+                    children: [
+                      _iconBox(Icons.wifi_rounded, p.accentSecondary, p),
+                      const SizedBox(width: 10),
+                      Text(
+                        'معلومات الواي فاي',
+                        style: TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w700,
+                          color: p.textPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (cap.hasWifiEdit)
+                    _editActionPill(
+                      label: 'إعداد',
+                      icon: Icons.edit_rounded,
+                      p: p,
+                      onTap: () =>
+                          showWifiQuickModal(context, widget.controller),
+                    ),
+                ],
+              ),
+              if (s.ssid.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                _wifiInfoField(
+                  title: 'اسم الشبكة (SSID)',
+                  value: s.ssid,
+                  trailing: IconButton(
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(text: s.ssid));
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('تم نسخ اسم الشبكة')),
+                      );
+                    },
+                    icon: Icon(Icons.copy_rounded,
+                        size: 18, color: p.textSecondary),
+                  ),
+                  p: p,
+                ),
+              ],
+              if (cap.hasHideSsid || s.securityMode.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                _wifiInfoField(
+                  title: 'الحماية والظهور',
+                  value: [
+                    s.securityMode == 'None' || s.securityMode == 'OPEN'
+                        ? 'مفتوحة'
+                        : 'محمية (${s.securityMode})',
+                    if (cap.hasHideSsid) s.isHiddenSsid ? 'مخفية' : 'ظاهرة',
+                  ].join(' • '),
+                  p: p,
+                ),
+              ],
+              if (s.wifiPassword.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                _wifiInfoField(
+                  title: 'كلمة المرور',
+                  value: _showWifiPassword ? s.wifiPassword : '••••••••••',
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        onPressed: () => setState(
+                            () => _showWifiPassword = !_showWifiPassword),
+                        icon: Icon(
+                          _showWifiPassword
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined,
+                          size: 19,
+                          color: p.accentSecondary,
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: () {
+                          Clipboard.setData(
+                              ClipboardData(text: s.wifiPassword));
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('تم نسخ كلمة المرور')),
+                          );
+                        },
+                        icon: Icon(Icons.copy_rounded,
+                            size: 18, color: p.accentSecondary),
+                      ),
+                    ],
+                  ),
+                  p: p,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+
+      // Card 2: إعدادات الأبراج والنطاقات (تظهر فقط عند دعم المودم لتثبيت الترددات)
+      if (cap.hasBandLock) ...[
+        const SizedBox(height: 14),
+        InkWell(
+          borderRadius: BorderRadius.circular(20),
+          onTap: () => showBandLockModal(context, widget.controller),
+          child: Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: p.bgCard,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: p.borderSubtle.withOpacity(0.75)),
+            ),
+            child: Row(
+              children: [
+                _iconBox(Icons.cell_tower_rounded, p.accentPrimary, p),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'إعدادات الأبراج والنطاقات',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: p.textPrimary,
+                        ),
+                      ),
+                      Text(
+                        s.isManualBand
+                            ? 'وضع الاختيار اليدوي لنطاق مفعل (${s.selectedBands.join(", ")})'
+                            : 'وضع الاختيار التلقائي للأبراج مفعل',
+                        style:
+                            TextStyle(fontSize: 11.5, color: p.textSecondary),
+                      ),
+                    ],
+                  ),
+                ),
+                if (s.band.isNotEmpty)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: p.accentPrimary.withOpacity(0.2),
+                      borderRadius: BorderRadius.circular(9),
+                    ),
+                    child: Text(
+                      s.band,
+                      textDirection: TextDirection.ltr,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: p.accentPrimary,
+                      ),
+                    ),
+                  ),
+                const SizedBox(width: 6),
+                Icon(Icons.keyboard_arrow_down_rounded, color: p.textSecondary),
+              ],
+            ),
+          ),
+        ),
+      ],
+    ];
+  }
+
+  // --- Sub-Tab 2: التحكم (يظهر فقط عند دعم تحديد السرعة) ---
   List<Widget> _buildControlSettings(
       BuildContext context, ModemStatus s, dynamic p) {
+    if (!s.capabilities.hasSpeedLimit) return const [];
     return [
       Container(
         padding: const EdgeInsets.all(16),
@@ -622,72 +675,32 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
     ];
   }
 
-  // --- Sub-Tab 3: إعدادات عامة (00:18) ---
+  // --- Sub-Tab 3: إعدادات عامة (تظهر فقط البطاقات المدعومة فعلياً في المودم) ---
   List<Widget> _buildGeneralSettings(
       BuildContext context, ModemStatus s, dynamic p) {
+    final cap = s.capabilities;
     return [
-      // Card 1: إعدادات كلمة مرور المدير
-      Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: p.bgCard,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: p.borderSubtle.withOpacity(0.75)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(
-                  children: [
-                    _iconBox(Icons.admin_panel_settings_outlined,
-                        p.accentSecondary, p),
-                    const SizedBox(width: 10),
-                    Text(
-                      'إعدادات كلمة مرور المدير',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: p.textPrimary,
-                      ),
-                    ),
-                  ],
-                ),
-                _editActionPill(
-                  label: 'إعداد',
-                  icon: Icons.edit_rounded,
-                  p: p,
-                  onTap: () =>
-                      showAdminPasswordModal(context, widget.controller),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              decoration: BoxDecoration(
-                color: p.bgElevated.withOpacity(0.65),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: p.borderSubtle),
-              ),
-              child: Row(
+      if (cap.hasAdminPassword) ...[
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: p.bgCard,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: p.borderSubtle.withOpacity(0.75)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  Row(
                     children: [
+                      _iconBox(Icons.admin_panel_settings_outlined,
+                          p.accentSecondary, p),
+                      const SizedBox(width: 10),
                       Text(
-                        'كلمة مرور مدير المودم (${s.adminUsername})',
-                        style:
-                            TextStyle(fontSize: 11.5, color: p.textSecondary),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        _showAdminPassword
-                            ? (s.adminPassword.isEmpty ? 'admin' : s.adminPassword)
-                            : '••••••••',
+                        'إعدادات كلمة مرور المدير',
                         style: TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w700,
@@ -696,118 +709,171 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
                       ),
                     ],
                   ),
-                  IconButton(
-                    onPressed: () => setState(
-                        () => _showAdminPassword = !_showAdminPassword),
-                    icon: Icon(
-                      _showAdminPassword
-                          ? Icons.visibility_off_outlined
-                          : Icons.visibility_outlined,
-                      color: p.accentSecondary,
-                    ),
+                  _editActionPill(
+                    label: 'إعداد',
+                    icon: Icons.edit_rounded,
+                    p: p,
+                    onTap: () =>
+                        showAdminPasswordModal(context, widget.controller),
                   ),
                 ],
               ),
-            ),
-          ],
-        ),
-      ),
-      const SizedBox(height: 14),
-
-      // Card 2: عرض الباركود في شاشة المودم + عرض باركود الواي فاي
-      Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: p.bgCard,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: p.borderSubtle.withOpacity(0.75)),
-        ),
-        child: Column(
-          children: [
-            Row(
-              children: [
-                _iconBox(Icons.qr_code_2_rounded, p.info, p),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'عرض الباركود في شاشة المودم',
-                        style: TextStyle(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w700,
-                          color: p.textPrimary,
+              const SizedBox(height: 14),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: p.bgElevated.withOpacity(0.65),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: p.borderSubtle),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'كلمة مرور مدير المودم (${s.adminUsername})',
+                          style:
+                              TextStyle(fontSize: 11.5, color: p.textSecondary),
                         ),
-                      ),
-                      Text(
-                        s.lcdQrEnabled ? 'مفعل على الشاشة' : 'غير مفعل',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          color: s.lcdQrEnabled ? p.success : p.textSecondary,
+                        const SizedBox(height: 2),
+                        Text(
+                          _showAdminPassword
+                              ? (s.adminPassword.isEmpty
+                                  ? 'admin'
+                                  : s.adminPassword)
+                              : '••••••••',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: p.textPrimary,
+                          ),
                         ),
+                      ],
+                    ),
+                    IconButton(
+                      onPressed: () => setState(
+                          () => _showAdminPassword = !_showAdminPassword),
+                      icon: Icon(
+                        _showAdminPassword
+                            ? Icons.visibility_off_outlined
+                            : Icons.visibility_outlined,
+                        color: p.accentSecondary,
                       ),
-                    ],
-                  ),
-                ),
-                Switch(
-                  value: s.lcdQrEnabled,
-                  activeColor: p.info,
-                  onChanged: (val) => widget.controller.toggleLcdQrCode(val),
-                ),
-              ],
-            ),
-            const Divider(height: 22),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 11),
-                  side: BorderSide(color: p.borderSubtle),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                ),
-                onPressed: () => showWifiQrSheet(context, widget.controller),
-                icon: Icon(Icons.qr_code_scanner_rounded, color: p.info),
-                label: Text(
-                  'عرض باركود الواي فاي على الهاتف',
-                  style: TextStyle(
-                    color: p.textPrimary,
-                    fontWeight: FontWeight.w700,
-                  ),
+                    ),
+                  ],
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
-      ),
-      const SizedBox(height: 14),
+        const SizedBox(height: 14),
+      ],
 
-      // Card 3: إعادة تشغيل المودم
-      _powerCard(
-        context: context,
-        title: 'إعادة تشغيل المودم',
-        subtitle: 'أعد تشغيل المودم لتطبيق التغييرات أو حل مشاكل الاتصال.',
-        buttonLabel: 'إعادة تشغيل',
-        icon: Icons.restart_alt_rounded,
-        color: p.danger,
-        isReboot: true,
-        p: p,
-      ),
-      const SizedBox(height: 14),
+      if (cap.hasLcdQrToggle || s.ssid.isNotEmpty) ...[
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: p.bgCard,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: p.borderSubtle.withOpacity(0.75)),
+          ),
+          child: Column(
+            children: [
+              if (cap.hasLcdQrToggle) ...[
+                Row(
+                  children: [
+                    _iconBox(Icons.qr_code_2_rounded, p.info, p),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'عرض الباركود في شاشة المودم',
+                            style: TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w700,
+                              color: p.textPrimary,
+                            ),
+                          ),
+                          Text(
+                            s.lcdQrEnabled ? 'مفعل على الشاشة' : 'غير مفعل',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color:
+                                  s.lcdQrEnabled ? p.success : p.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Switch(
+                      value: s.lcdQrEnabled,
+                      activeColor: p.info,
+                      onChanged: (val) =>
+                          widget.controller.toggleLcdQrCode(val),
+                    ),
+                  ],
+                ),
+                if (s.ssid.isNotEmpty) const Divider(height: 22),
+              ],
+              if (s.ssid.isNotEmpty)
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 11),
+                      side: BorderSide(color: p.borderSubtle),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    onPressed: () =>
+                        showWifiQrSheet(context, widget.controller),
+                    icon: Icon(Icons.qr_code_scanner_rounded, color: p.info),
+                    label: Text(
+                      'عرض باركود الواي فاي على الهاتف',
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+      ],
 
-      // Card 4: إيقاف تشغيل المودم
-      _powerCard(
-        context: context,
-        title: 'إيقاف تشغيل المودم',
-        subtitle: 'إغلاق المودم تماماً عن بُعد للحفاظ على شحن البطارية.',
-        buttonLabel: 'إيقاف التشغيل',
-        icon: Icons.power_settings_new_rounded,
-        color: p.warning,
-        isReboot: false,
-        p: p,
-      ),
+      if (cap.hasReboot) ...[
+        _powerCard(
+          context: context,
+          title: 'إعادة تشغيل المودم',
+          subtitle: 'أعد تشغيل المودم لتطبيق التغييرات أو حل مشاكل الاتصال.',
+          buttonLabel: 'إعادة تشغيل',
+          icon: Icons.restart_alt_rounded,
+          color: p.danger,
+          isReboot: true,
+          p: p,
+        ),
+        const SizedBox(height: 14),
+      ],
+
+      if (cap.hasPowerOff)
+        _powerCard(
+          context: context,
+          title: 'إيقاف تشغيل المودم',
+          subtitle: 'إغلاق المودم تماماً عن بُعد للحفاظ على شحن البطارية.',
+          buttonLabel: 'إيقاف التشغيل',
+          icon: Icons.power_settings_new_rounded,
+          color: p.warning,
+          isReboot: false,
+          p: p,
+        ),
     ];
   }
 

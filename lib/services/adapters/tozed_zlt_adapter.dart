@@ -26,7 +26,6 @@ class TozedZltAdapter implements ModemAdapter {
   String _password = 'admin';
   String _sessionId = '';
   String _cookie = '';
-  final DateTime _sessionStart = DateTime.now();
 
   TozedZltAdapter({
     required this.gatewayIp,
@@ -276,18 +275,21 @@ class TozedZltAdapter implements ModemAdapter {
     final txBytes = _pickInt(merged, ['tx_bytes', 'realtime_tx_bytes', 'total_tx_bytes']);
     final rxRate = _pickInt(merged, ['rx_speed', 'rx_rate', 'realtime_rx_thrpt']);
     final txRate = _pickInt(merged, ['tx_speed', 'tx_rate', 'realtime_tx_thrpt']);
-    final uptime = _pickInt(
-      merged,
-      ['uptime', 'realtime_time', 'sys_uptime'],
-      DateTime.now().difference(_sessionStart).inSeconds,
-    );
+    final uptimeStr = _pickStr(merged, ['uptime', 'realtime_time', 'sys_uptime']);
+    final uptime = _pickInt(merged, ['uptime', 'realtime_time', 'sys_uptime'], 0);
+    final hasRealData = merged.containsKey('rx_bytes') ||
+        merged.containsKey('realtime_rx_bytes') ||
+        merged.containsKey('total_rx_bytes') ||
+        rxBytes > 0 ||
+        txBytes > 0;
 
     final ssid = _pickStr(merged, ['ssid', 'SSID', 'wifi_ssid', 'SSID1']);
     final wifiPass = _pickStr(
         merged, ['key', 'wifi_password', 'passwd_2g', 'wpa_key', 'passphrase']);
     final hiddenStr = _pickStr(merged, ['hide_ssid', 'broadcast', 'wifi_hide']);
     final isHidden = hiddenStr == '1' || hiddenStr.toLowerCase() == 'true';
-    final maxClients = _pickInt(merged, ['max_clients', 'max_sta', 'wifi_max_num'], 16);
+    final maxClientsRaw = _pickStr(merged, ['max_clients', 'max_sta', 'wifi_max_num']);
+    final maxClients = _pickInt(merged, ['max_clients', 'max_sta', 'wifi_max_num'], 0);
 
     final wanIp = _pickStr(merged, ['wan_ip', 'wanIp', 'ipv4_addr', 'ip_addr']);
     final mac = _pickStr(merged, ['mac', 'lan_mac', 'wifi_mac', 'mac_addr']);
@@ -332,6 +334,8 @@ class TozedZltAdapter implements ModemAdapter {
             ? bandRaw.toUpperCase()
             : 'B$bandRaw');
     final hasWifiInfo = ssid.isNotEmpty || results[2] != null;
+    final rawConnNum = _pickStr(merged, ['sta_num', 'connected_num', 'client_num']);
+    final hasDevs = devices.isNotEmpty || rawConnNum.isNotEmpty || results[3] != null;
 
     return ModemStatus(
       hasBattery: hasBat,
@@ -368,7 +372,7 @@ class TozedZltAdapter implements ModemAdapter {
       ssid: ssid,
       wifiPassword: wifiPass,
       isHiddenSsid: isHidden,
-      maxClients: maxClients,
+      maxClients: maxClients > 0 ? maxClients : 16,
       connectedDevicesCount: devices.isNotEmpty
           ? devices.length
           : _pickInt(merged, ['sta_num', 'connected_num', 'client_num']),
@@ -380,15 +384,18 @@ class TozedZltAdapter implements ModemAdapter {
       ],
       capabilities: ModemCapabilities(
         hasBattery: hasBat,
+        hasDataUsage: hasRealData,
+        hasUptime: uptimeStr.isNotEmpty && uptime > 0,
         hasSignalMetrics: rsrpStr.isNotEmpty || sigBars > 0,
-        hasBandLock: true,
+        hasConnectedDevices: hasDevs,
+        hasBandLock: formattedBand.isNotEmpty || netType.isNotEmpty,
         hasSpeedLimit: merged.containsKey('qos_enable') ||
             merged.containsKey('speed_limit_enable'),
         hasWifiEdit: hasWifiInfo,
-        hasMaxClients: hasWifiInfo,
-        hasHideSsid: hasWifiInfo,
+        hasMaxClients: maxClientsRaw.isNotEmpty,
+        hasHideSsid: hiddenStr.isNotEmpty || hasWifiInfo,
         hasLcdQrToggle: false,
-        hasDeviceBlock: true,
+        hasDeviceBlock: hasDevs,
         hasDeviceRename: false,
         hasReboot: true,
         hasPowerOff: hasBat,

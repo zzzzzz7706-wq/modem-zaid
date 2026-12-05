@@ -716,31 +716,38 @@ class ModemDetector {
     final pageFuture = _scanWebPages(ip, localIp);
     final probesFuture = Future.wait<_HttpProbe>([
       _rawHttp(ip, '/login.cgi', localIp, timeout: fastProbeTimeout),            // [0] Notion / UAPXC / Vortex / SAM
-      _rawHttp(ip, '/api/webserver/SesTokInfo', localIp, timeout: fastProbeTimeout), // [1] Huawei / Brovi HiLink
+      _rawHttp(ip, '/api/webserver/SesTokInfo', localIp, timeout: fastProbeTimeout), // [1] Huawei / Brovi / SAM HiLink
+      _rawHttp(ip, '/api/webserver/token', localIp, timeout: fastProbeTimeout),  // [2] Huawei / OEM 192.168.8.1 token
+      _rawHttp(
+        ip,
+        '/xml_action.cgi?method=get&module=duster&file=status1',
+        localIp,
+        timeout: fastProbeTimeout,
+      ),                                                                         // [3] Vortex / SAM / Notion / UAPXC XML
       _rawHttp(
         ip,
         '/goform/goform_get_cmd_process?isTest=false&cmd=LD',
         localIp,
         timeout: fastProbeTimeout,
         extraHeaders: zteReqHeaders,
-      ),                                                                         // [2] ZTE / StarSpeed / Olax LD
+      ),                                                                         // [4] ZTE / StarSpeed / Olax LD
       _rawHttp(
         ip,
         '/goform/goform_get_cmd_process?isTest=false&cmd=model_name',
         localIp,
         timeout: fastProbeTimeout,
         extraHeaders: zteReqHeaders,
-      ),                                                                         // [3] ZTE / StarSpeed / Olax single safe key
+      ),                                                                         // [5] ZTE / StarSpeed / Olax single key
       _rawHttp(
         ip,
         '/reqproc/proc_get?isTest=false&cmd=model_name',
         localIp,
         timeout: fastProbeTimeout,
         extraHeaders: zteReqHeaders,
-      ),                                                                         // [4] Qualcomm / Speed 4G / Demo-Webs
-      _rawHttp(ip, '/cgi-bin/http.cgi', localIp, timeout: fastProbeTimeout),     // [5] Tozed / ZLT / StarSpeed HTTP CGI
-      _rawHttp(ip, '/cgi-bin/lua.cgi', localIp, timeout: fastProbeTimeout),      // [6] Tozed / ZLT / StarSpeed Lua CGI
-      _rawHttp(ip, '/cgi-bin/mycgi.cgi', localIp, timeout: fastProbeTimeout),    // [7] ZLT S25a / M90 CGI variant
+      ),                                                                         // [6] Qualcomm / Speed 4G / Demo-Webs
+      _rawHttp(ip, '/cgi-bin/http.cgi', localIp, timeout: fastProbeTimeout),     // [7] Tozed / ZLT / StarSpeed HTTP CGI
+      _rawHttp(ip, '/cgi-bin/lua.cgi', localIp, timeout: fastProbeTimeout),      // [8] Tozed / ZLT / StarSpeed Lua CGI
+      _rawHttp(ip, '/cgi-bin/mycgi.cgi', localIp, timeout: fastProbeTimeout),    // [9] ZLT S25a / M90 / SAM CGI variant
     ]);
 
     final page = await pageFuture;
@@ -748,36 +755,38 @@ class ModemDetector {
 
     final notionProbe = probes[0];
     var hi = probes[1];
-    var zteLd = probes[2];
-    var zteSingle = probes[3];
-    final reqSingle = probes[4];
-    final tozedHttp = probes[5];
-    final tozedLua = probes[6];
-    final tozedMyCgi = probes[7];
+    final hiTok = probes[2];
+    final dusterProbe = probes[3];
+    final zteLd = probes[4];
+    var zteSingle = probes[5];
+    final reqSingle = probes[6];
+    final tozedHttp = probes[7];
+    final tozedLua = probes[8];
+    final tozedMyCgi = probes[9];
 
     final html = page.html;
     final headerText =
         page.headers.entries.map((e) => '${e.key}: ${e.value}').join('\n');
     final formAuth = _detectFormAuthMode(page);
 
-    // 1. Marvell UAPXC (PTC Yemen 4G CPE `192.168.0.1`) vs Notion Duster MiFi
+    // 1. Marvell UAPXC (PTC Yemen 4G CPE `192.168.0.1`) vs Notion / ASR Duster MiFi
     // (`L818A`, Vortex Gen 1-4 & Power, SAM M50/M50 Pro, Cool 4G, WeGo, Falcon, Jeep, UniFi)
     final www = (notionProbe.headers['www-authenticate'] ?? '').toLowerCase();
-    if (www.contains('digest') ||
+    final dusterWww =
+        (dusterProbe.headers['www-authenticate'] ?? '').toLowerCase();
+    final dusterBody = dusterProbe.body;
+    final isXmlMifiOrCpe = www.contains('digest') ||
+        www.contains('basic') ||
+        dusterWww.contains('digest') ||
+        dusterWww.contains('basic') ||
+        dusterBody.contains('<RGW') ||
+        dusterBody.contains('<error_cause>') ||
+        dusterBody.contains('E7683FTEFTA8HT08HFH09') ||
         html.contains('xml_action.cgi') ||
-        html.contains('g_platformName')) {
-      bool isUapxc = html.contains('wifiSetting.js');
-      if (!isUapxc) {
-        final dusterCheck = await _rawHttp(
-          ip,
-          '/xml_action.cgi?method=get&module=duster&file=status1',
-          localIp,
-          timeout: const Duration(milliseconds: 1400),
-        );
-        if (dusterCheck.body.contains('<error_cause>')) {
-          isUapxc = true;
-        }
-      }
+        html.contains('g_platformName');
+    if (isXmlMifiOrCpe) {
+      final isUapxc = html.contains('wifiSetting.js') ||
+          dusterBody.contains('<error_cause>');
 
       final upnp = await upnpFuture;
       final candidates = [
@@ -831,7 +840,7 @@ class ModemDetector {
           localClientIp: localIp,
           modelName: name,
           vendor: vendor,
-          protocolLabel: 'Notion / Yemen 4G MiFi',
+          protocolLabel: 'Vortex / SAM / Notion 4G',
           family: ModemFamily.notionMifi,
           reachable: true,
           authMode: formAuth ?? ModemAuthMode.usernameAndPassword,
@@ -844,14 +853,11 @@ class ModemDetector {
       );
     }
 
-    // 2. Huawei / Brovi / Soyealink HiLink (B535, E5783, B310, E5573, E5577)
-    if (!hi.body.contains('SesInfo') && !hi.body.contains('TokInfo')) {
-      if (html.toLowerCase().contains('hilink') ||
-          html.contains('/api/webserver/')) {
-        final tokProbe = await _rawHttp(ip, '/api/webserver/token', localIp,
-            timeout: fastProbeTimeout);
-        if (tokProbe.body.contains('<token>')) hi = tokProbe;
-      }
+    // 2. Huawei / Brovi / Soyealink / SAM / Vortex HiLink (192.168.8.1 / 192.168.10.1)
+    if (!hi.body.contains('SesInfo') &&
+        !hi.body.contains('TokInfo') &&
+        hiTok.body.contains('<token>')) {
+      hi = hiTok;
     }
     final hiBody = hi.body;
     final isHilink = hiBody.contains('SesInfo') ||
@@ -865,17 +871,28 @@ class ModemDetector {
             timeout: fastProbeTimeout),
         _rawHttp(ip, '/api/user/hilink_login', localIp,
             timeout: fastProbeTimeout),
+        _rawHttp(ip, '/api/user/state-login', localIp,
+            timeout: fastProbeTimeout),
       ]);
       final basic = hiDetails[0];
       final hilinkLogin = hiDetails[1];
+      final stateLogin = hiDetails[2];
       final devName = _xmlTag(basic.body, 'devicename');
       final classify = _xmlTag(basic.body, 'classify');
       final noLogin = _xmlTag(hilinkLogin.body, 'hilink_login') == '0';
+      final userOnlyFlag = _xmlTag(stateLogin.body, 'Username');
       final upnp = await upnpFuture;
       final lowerAll = '$html\n$headerText\n${basic.body}'.toLowerCase();
-      final vendor = lowerAll.contains('brovi')
-          ? 'Brovi'
-          : (lowerAll.contains('soyealink') ? 'Soyealink' : 'Huawei');
+      var vendor = _resolveVendor(
+        upnp: upnp,
+        primaryText: '$headerText\n${basic.body}',
+        html: html,
+      );
+      if (vendor.isEmpty) {
+        vendor = lowerAll.contains('brovi')
+            ? 'Brovi'
+            : (lowerAll.contains('soyealink') ? 'Soyealink' : 'Huawei');
+      }
       final name = _composeModelName(
         vendor: vendor,
         candidates: [
@@ -886,18 +903,22 @@ class ModemDetector {
         ip: ip,
         fallback: classify.isNotEmpty ? classify : 'HiLink 4G',
       );
+      final hiAuthMode = noLogin
+          ? ModemAuthMode.none
+          : (formAuth ??
+              (userOnlyFlag.isNotEmpty && userOnlyFlag != 'admin'
+                  ? ModemAuthMode.usernameAndPassword
+                  : ModemAuthMode.passwordOnly));
       return DetectionResult(
         identity: ModemIdentity(
           gatewayIp: ip,
           localClientIp: localIp,
           modelName: name,
           vendor: vendor,
-          protocolLabel: 'Huawei HiLink API',
+          protocolLabel: 'Huawei / 4G HiLink API',
           family: ModemFamily.huaweiHilink,
           reachable: true,
-          authMode: noLogin
-              ? ModemAuthMode.none
-              : (formAuth ?? ModemAuthMode.passwordOnly),
+          authMode: hiAuthMode,
         ),
         adapter: HuaweiHilinkAdapter(
           gatewayIp: ip,
@@ -907,8 +928,7 @@ class ModemDetector {
       );
     }
 
-    // 3. ZTE / ZXIC / StarSpeed (MF600, 850 Pro) / Olax (MF982, MT80, MT80 Pro) /
-    // ZLT / ZTE (MF293N, MF937, U10s Pro) / Qualcomm CGI (/goform/... or /reqproc/...)
+    // 3. ZTE / ZXIC / StarSpeed / Vortex / SAM / Olax / ZLT / Qualcomm CGI (/goform/... or /reqproc/...)
     bool isValidZteJson(_HttpProbe p) {
       if (p.status != 200) return false;
       final t = p.body.replaceAll('\x00', '').trim();
@@ -1053,7 +1073,7 @@ class ModemDetector {
       );
     }
 
-    // 3b. Tozed / ZLT (M90 Pro, M90M, M60m, S25a) / StarSpeed JSON CGI
+    // 3b. Tozed / ZLT (M90 Pro, M90M, M60m, S25a) / SAM / Vortex JSON CGI
     String tozedEp = '';
     bool isTozedHit(_HttpProbe p, String pathMarker) =>
         p.status == 405 ||
@@ -1101,6 +1121,72 @@ class ModemDetector {
       }
     }
 
+    final detectedAuth = formAuth ?? smartProfile?.authModeHint;
+
+    // Route JS-discovered XML MiFi/CPE (Vortex / SAM / Notion / UAPXC) to native adapter
+    if (smartProfile != null &&
+        (smartProfile.familyHint == ModemFamily.notionMifi ||
+            smartProfile.familyHint == ModemFamily.marvellUapxc)) {
+      final isUapxc = smartProfile.familyHint == ModemFamily.marvellUapxc;
+      final upnp = await upnpFuture;
+      final candidates = [
+        ..._upnpCandidates(upnp),
+        ..._htmlModelCandidates(html),
+      ];
+      var vendor = _resolveVendor(upnp: upnp, primaryText: headerText, html: html);
+      if (vendor.isEmpty) vendor = _inferVendorFromCandidates(candidates);
+      final name = _composeModelName(
+        vendor: vendor,
+        candidates: candidates,
+        ip: ip,
+        fallback: isUapxc ? 'CPE' : 'MiFi 4G',
+      );
+      return DetectionResult(
+        identity: ModemIdentity(
+          gatewayIp: ip,
+          localClientIp: localIp,
+          modelName: name,
+          vendor: vendor,
+          protocolLabel: isUapxc ? 'Yemen 4G CPE (UAPXC)' : 'Vortex / SAM / Notion 4G',
+          family: isUapxc ? ModemFamily.marvellUapxc : ModemFamily.notionMifi,
+          reachable: true,
+          authMode: detectedAuth ?? ModemAuthMode.usernameAndPassword,
+        ),
+        adapter: isUapxc
+            ? MarvellUapxcAdapter(
+                gatewayIp: ip, localClientIp: localIp, detectedModelHint: name)
+            : NotionMifiAdapter(
+                gatewayIp: ip, localClientIp: localIp, detectedModelHint: name),
+      );
+    }
+
+    if (smartProfile != null &&
+        smartProfile.familyHint == ModemFamily.huaweiHilink) {
+      final upnp = await upnpFuture;
+      final candidates = [
+        ..._upnpCandidates(upnp),
+        ..._htmlModelCandidates(html),
+      ];
+      var vendor = _resolveVendor(upnp: upnp, primaryText: headerText, html: html);
+      if (vendor.isEmpty) vendor = 'Huawei';
+      final name = _composeModelName(
+          vendor: vendor, candidates: candidates, ip: ip, fallback: 'HiLink 4G');
+      return DetectionResult(
+        identity: ModemIdentity(
+          gatewayIp: ip,
+          localClientIp: localIp,
+          modelName: name,
+          vendor: vendor,
+          protocolLabel: 'Huawei / 4G HiLink API',
+          family: ModemFamily.huaweiHilink,
+          reachable: true,
+          authMode: detectedAuth ?? ModemAuthMode.passwordOnly,
+        ),
+        adapter: HuaweiHilinkAdapter(
+            gatewayIp: ip, localClientIp: localIp, modelHint: name),
+      );
+    }
+
     if (tozedEp.isNotEmpty) {
       final upnp = await upnpFuture;
       final candidates = [
@@ -1131,7 +1217,7 @@ class ModemDetector {
               : 'Tozed / ZLT / Star Speed (CGI)',
           family: ModemFamily.tozedZlt,
           reachable: true,
-          authMode: formAuth ?? ModemAuthMode.usernameAndPassword,
+          authMode: detectedAuth ?? ModemAuthMode.usernameAndPassword,
         ),
         adapter: TozedZltAdapter(
           gatewayIp: ip,
@@ -1176,7 +1262,7 @@ class ModemDetector {
       );
       final resolvedAuth = smartProfile.usesMultiUserLogin
           ? ModemAuthMode.usernameAndPassword
-          : (formAuth ?? ModemAuthMode.passwordOnly);
+          : (detectedAuth ?? ModemAuthMode.passwordOnly);
       return DetectionResult(
         identity: ModemIdentity(
           gatewayIp: ip,
@@ -1277,7 +1363,7 @@ class ModemDetector {
           protocolLabel: protoLabel,
           family: ModemFamily.universalTranslated,
           reachable: true,
-          authMode: formAuth ??
+          authMode: detectedAuth ??
               (isPasswordOnly
                   ? ModemAuthMode.passwordOnly
                   : ModemAuthMode.usernameAndPassword),

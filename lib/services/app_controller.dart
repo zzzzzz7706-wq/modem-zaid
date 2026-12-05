@@ -281,9 +281,10 @@ class AppController extends ChangeNotifier {
       await prefs.setString('saved_username', _savedUsername);
       await prefs.setString('saved_password', _savedPassword);
 
-      // Fresh session: never carry values from a previous modem/session.
+      // Fresh session: perform fast full scan immediately after login so ALL
+      // supported sections & real modem capabilities appear right away.
       _clearModemData();
-      _status = await _adapter!.fetchStatus(forceFullRefresh: false);
+      _status = await _adapter!.fetchStatus(forceFullRefresh: true);
       _refineModelName(_status);
       _lastUpdatedAt = DateTime.now();
       _isConnectionLost = false;
@@ -292,9 +293,6 @@ class AppController extends ChangeNotifier {
       _evaluateAlerts(_status);
       _isAuthenticated = true;
       _startLivePolling();
-
-      // Load complete device list, MAC blacklist, and secondary settings immediately after entry
-      Future.microtask(() => refreshStatus(silent: true, full: true));
       return true;
     } catch (_) {
       _lastError =
@@ -356,9 +354,10 @@ class AppController extends ChangeNotifier {
       }
     });
     _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      // Never advance clock on stale/disconnected data
+      // Only advance clock when modem genuinely reports hardware uptime
       if (_isAuthenticated &&
           !_isConnectionLost &&
+          _status.capabilities.hasUptime &&
           _status.uptimeSeconds > 0) {
         _status = _status.copyWithUptime(_status.uptimeSeconds + 1);
         notifyListeners();

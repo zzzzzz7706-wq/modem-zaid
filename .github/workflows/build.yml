@@ -138,21 +138,22 @@ jobs:
       - name: Build Ultra-Slim Split-ABI Release APKs
         run: |
           flutter build apk --release --split-per-abi --tree-shake-icons --obfuscate --split-debug-info=/tmp/symbols
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ModemZaid-arm64-v1.7.0.apk
-          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk ModemZaid-arm32-v1.7.0.apk
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ModemZaid-arm64-v1.8.0.apk
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk ModemZaid-arm32-v1.8.0.apk
           ls -lh ModemZaid-arm*.apk
 
       - name: Publish Slim APKs to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.7.0
-          name: "مودم زيد v1.7.0 — دعم شامل لمودمات يمن فورجي ودخول حقيقي صارم فائق السرعة"
+          tag_name: v1.8.0
+          name: "مودم زيد v1.8.0 — اكتشاف ذكي قبل وبعد الدخول وإظهار الأقسام الحقيقية فقط ودعم كامل لـ Vortex و SAM"
           body: |
-            إصدار **مودم زيد v1.7.0 (Modem Zaid)**:
-            - **دخول حقيقي 100% وحظر شبكات الكروت (Hotspot)**: منع الدخول الوهمي نهائياً واكتشاف بوابات شبكات الكروت (`MikroTik Hotspot` وغيرها) وتنبيه المستخدم فوراً، والتحقق الفعلي من الجلسة وبيانات المودم قبل فتح الواجهة.
-            - **دعم شامل لكافة مودمات يمن فورجي**: إضافة بروتوكول `SCRAM-SHA-256` لمودمات `Huawei B535 / E5783 / Brovi`، وتوسيع توافقية `ZTE` (`MF293N`, `MF937`, `U10s Pro`)، و`StarSpeed` (`MF600`, `850 Pro`)، و`Olax` (`MF982`, `MT80`, `MT80 Pro`)، و`ZLT` (`M90 Pro`, `M90M`, `M60m`, `S25a`)، و`Vortex` (الجيل 1-4 و`Power`)، و`SAM` (`M50`, `M50 Pro`)، و`Cool 4G`، و`WeGo`، و`Falcon`، و`Jeep 4G`، و`Opera 4G`، و`Jetpack`، و`UniFi 4G`.
-            - **سرعة مضاعفة 4× في الفحص والدخول**: فحص متوازٍ (`Parallel Fingerprinting`) للبوابات والبروتوكولات واستعلامات الحالة المقسمة المرنة مع قراءة رسائل المودم والتحكم الحقيقي بخصائصه.
+            إصدار **مودم زيد v1.8.0 (Modem Zaid)**:
+            - **فحص ذكي لصفحة الدخول (كلمة مرور فقط أم مستخدم + كلمة مرور)**: تحليل تلقائي لحقول الدخول وسكربتات المودم قبل تسجيل الدخول لعرض الحقول المطلوبة بدقة تامة.
+            - **مسح فوري بعد الدخول وإظهار جميع الأقسام المدعومة فعلياً**: فور نجاح الدخول، يفحص التطبيق واجهة وبروتوكولات المودم سريعاً ويعرض كافة الأقسام المدعومة بالكامل (البطارية، البيانات، الإشارة والأبراج، الأجهزة المتصلة وحظرها، الرسائل، التحكم بالسرعة، الواي فاي).
+            - **إخفاء تام للميزات غير الموجودة ومنع أي أرقام وهمية 100%**: إخفاء أي قسم أو زر أو رقم غير موجود في المودم المتصل تلقائياً دون عرض أرقام افتراضية أو عناصر معطلة.
+            - **دعم أصيل وكامل لمودمات Vortex و SAM وجميع مودمات يمن فورجي**: ترقية الفحص المباشر لبروتوكولات `Vortex` (الجيل 1–4، `M47`, `M49`, `Power`) و`SAM` (`M50`, `M50 Pro`) و`StarSpeed` و`Olax` و`ZLT` و`ZTE` و`Huawei SCRAM` و`Alcatel/JRD` لتعمل بكامل أقسامها وليس تعديل الواي فاي فقط.
           files: |
-            ModemZaid-arm64-v1.7.0.apk
-            ModemZaid-arm32-v1.7.0.apk
+            ModemZaid-arm64-v1.8.0.apk
+            ModemZaid-arm32-v1.8.0.apk
           make_latest: true

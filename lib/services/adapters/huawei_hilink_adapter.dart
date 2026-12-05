@@ -557,19 +557,23 @@ class HuaweiHilinkAdapter implements ModemAdapter {
       blockedMacs: blockedMacs,
       capabilities: ModemCapabilities(
         hasBattery: hasBat,
+        hasDataUsage: trafDoc != null,
+        hasUptime: uptime > 0,
         hasSignalMetrics: hasSignal,
+        hasConnectedDevices: hostDoc != null ||
+            _findTag(monDoc, 'CurrentWifiUser').isNotEmpty,
         hasBandLock: true,
         hasSpeedLimit: false,
-        hasWifiEdit: true,
-        hasMaxClients: false,
-        hasHideSsid: true,
+        hasWifiEdit: wlanDoc != null,
+        hasMaxClients: _findTag(monDoc, 'MaxWifiUser').isNotEmpty,
+        hasHideSsid: wlanDoc != null,
         hasLcdQrToggle: false,
-        hasDeviceBlock: true,
+        hasDeviceBlock: macDoc != null,
         hasDeviceRename: false,
         hasReboot: true,
-        hasPowerOff: true,
+        hasPowerOff: hasBat,
         hasAdminPassword: false,
-        hasSms: false,
+        hasSms: true,
       ),
     );
   }
@@ -700,5 +704,42 @@ class HuaweiHilinkAdapter implements ModemAdapter {
       _apiPost('/api/device/control', '<request><Control>4</Control></request>');
 
   @override
-  Future<List<SmsMessage>> fetchSmsInbox() async => [];
+  Future<List<SmsMessage>> fetchSmsInbox() async {
+    try {
+      final raw = await _apiPostRaw(
+        '/api/sms/sms-list',
+        '<request>'
+        '<PageIndex>1</PageIndex>'
+        '<ReadCount>20</ReadCount>'
+        '<BoxType>1</BoxType>'
+        '<SortType>0</SortType>'
+        '<Ascending>0</Ascending>'
+        '<UnreadPreferred>0</UnreadPreferred>'
+        '</request>',
+      );
+      if (raw.isEmpty || raw.contains('<error>')) return [];
+      final doc = XmlDocument.parse(raw);
+      final list = <SmsMessage>[];
+      int i = 0;
+      for (final msg in doc.rootElement.findAllElements('Message')) {
+        String tag(String n) {
+          final els = msg.findElements(n);
+          return els.isEmpty ? '' : els.first.innerText.trim();
+        }
+
+        list.add(
+          SmsMessage(
+            id: tag('Index').isEmpty ? '${i++}' : tag('Index'),
+            sender: tag('Phone').isEmpty ? 'غير معروف' : tag('Phone'),
+            content: tag('Content'),
+            timestamp: tag('Date'),
+            isUnread: tag('Smstat') == '0',
+          ),
+        );
+      }
+      return list;
+    } catch (_) {
+      return [];
+    }
+  }
 }

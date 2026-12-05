@@ -703,15 +703,26 @@ class ZteGoformAdapter implements ModemAdapter {
       blockedMacs: blockedMacs,
       capabilities: ModemCapabilities(
         hasBattery: hasBat,
+        hasDataUsage: data.containsKey('realtime_rx_bytes') ||
+            data.containsKey('realtime_tx_bytes') ||
+            rx > 0 ||
+            tx > 0,
+        hasUptime: uptime > 0,
         hasSignalMetrics: hasSignal,
+        hasConnectedDevices:
+            devices.isNotEmpty || data.containsKey('sta_count'),
         hasBandLock: true,
         hasSpeedLimit: false,
-        hasWifiEdit: ssid.isNotEmpty || data.containsKey('SSID1') || data.containsKey('m_SSID'),
-        hasMaxClients: true,
-        hasHideSsid: true,
+        hasWifiEdit: ssid.isNotEmpty ||
+            data.containsKey('SSID1') ||
+            data.containsKey('m_SSID'),
+        hasMaxClients: data.containsKey('MAX_Access_num'),
+        hasHideSsid: ssid.isNotEmpty || data.containsKey('HideSSID'),
         hasLcdQrToggle: false,
-        hasDeviceBlock: true,
-        hasDeviceRename: true,
+        hasDeviceBlock: data.containsKey('ACL_mode') ||
+            data.containsKey('ACL_mac_list') ||
+            devData.isNotEmpty,
+        hasDeviceRename: devData.isNotEmpty,
         hasReboot: true,
         hasPowerOff: hasBat,
         hasAdminPassword: true,

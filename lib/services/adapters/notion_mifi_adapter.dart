@@ -42,6 +42,7 @@ class NotionMifiAdapter implements ModemAdapter {
   String _cookie = '';
   int _gnCount = 1;
   bool _useBasicFallback = false;
+  String _xmlActionPath = '/xml_action.cgi';
 
   Future<void> _mutex = Future.value();
 
@@ -464,11 +465,21 @@ class NotionMifiAdapter implements ModemAdapter {
     bool allowRelogin = true,
   }) async {
     try {
-      final res = await _rawRequest(
+      var res = await _rawRequest(
         'GET',
-        '/xml_action.cgi?method=get&module=duster&file=$file',
+        '$_xmlActionPath?method=get&module=duster&file=$file',
         headers: _headers('GET'),
       );
+      if (res.statusCode == 404 && _xmlActionPath == '/xml_action.cgi') {
+        res = await _rawRequest(
+          'GET',
+          '/cgi/xml_action.cgi?method=get&module=duster&file=$file',
+          headers: _headers('GET'),
+        );
+        if (res.statusCode != 404) {
+          _xmlActionPath = '/cgi/xml_action.cgi';
+        }
+      }
 
       if ((res.statusCode == 401 || res.statusCode == 500) && allowRelogin) {
         if (await _performLoginUnlocked(_username, _password)) {
@@ -522,12 +533,25 @@ class NotionMifiAdapter implements ModemAdapter {
           '<?xml version="1.0" encoding="US-ASCII"?> <RGW>$innerRgwXml</RGW>';
       var res = await _rawRequest(
         'POST',
-        '/xml_action.cgi?method=set&module=duster&file=$file',
+        '$_xmlActionPath?method=set&module=duster&file=$file',
         headers: _headers('POST', xmlPost: true),
         body: payload,
         timeout: const Duration(seconds: 8),
         tolerateDisconnect: tolerateWifiReload,
       );
+      if (res.statusCode == 404 && _xmlActionPath == '/xml_action.cgi') {
+        res = await _rawRequest(
+          'POST',
+          '/cgi/xml_action.cgi?method=set&module=duster&file=$file',
+          headers: _headers('POST', xmlPost: true),
+          body: payload,
+          timeout: const Duration(seconds: 8),
+          tolerateDisconnect: tolerateWifiReload,
+        );
+        if (res.statusCode != 404) {
+          _xmlActionPath = '/cgi/xml_action.cgi';
+        }
+      }
 
       if (res.statusCode == 401 ||
           res.statusCode == 500 ||
@@ -536,7 +560,7 @@ class NotionMifiAdapter implements ModemAdapter {
         if (await _performLoginUnlocked(_username, _password)) {
           res = await _rawRequest(
             'POST',
-            '/xml_action.cgi?method=set&module=duster&file=$file',
+            '$_xmlActionPath?method=set&module=duster&file=$file',
             headers: _headers('POST', xmlPost: true),
             body: payload,
             timeout: const Duration(seconds: 8),
@@ -1119,17 +1143,25 @@ class NotionMifiAdapter implements ModemAdapter {
         blockedMacs: blockedMacs.map((m) => m.toUpperCase()).toList(),
         capabilities: ModemCapabilities(
           hasBattery: hasBat,
+          hasDataUsage: ws.isNotEmpty,
+          hasUptime: uptimeSec > 0,
           hasSignalMetrics: hasSignal,
+          hasConnectedDevices:
+              _cachedDevicesXml != null || _findText(root, 'nr_connected_dev').isNotEmpty,
           hasBandLock: true,
-          hasSpeedLimit: _cachedSpeedXml != null,
+          hasSpeedLimit: _cachedSpeedXml != null &&
+              _findText(_cachedSpeedXml!.rootElement, 'jm_speed_limit_mode')
+                  .isNotEmpty,
           hasWifiEdit: true,
           hasMaxClients: true,
           hasHideSsid: true,
-          hasLcdQrToggle: true,
+          hasLcdQrToggle: _cachedWifiSecXml != null &&
+              _findText(_cachedWifiSecXml!.rootElement, 'jm_lcd_hide_qr_code')
+                  .isNotEmpty,
           hasDeviceBlock: true,
           hasDeviceRename: true,
           hasReboot: true,
-          hasPowerOff: true,
+          hasPowerOff: hasBat,
           hasAdminPassword: true,
           hasSms: true,
         ),

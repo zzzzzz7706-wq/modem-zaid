@@ -408,7 +408,13 @@ class _MainShellState extends State<MainShell> {
         currentIndex: _tabIndex,
         networkBadge: s.networkType.isEmpty ? '4G' : s.networkType,
         onTabSelected: (idx) => setState(() => _tabIndex = idx),
-        on4GPressed: () => showBandLockModal(context, c),
+        on4GPressed: () {
+          if (s.capabilities.hasBandLock) {
+            showBandLockModal(context, c);
+          } else {
+            setState(() => _tabIndex = 2);
+          }
+        },
         palette: p,
       ),
     );
@@ -477,30 +483,32 @@ class _MainShellState extends State<MainShell> {
                 showBalanceInquirySheet(context, c);
               },
             ),
-            ListTile(
-              leading: Icon(Icons.sms_rounded, color: p.warning),
-              title: Text(
-                'رسائل الشريحة (SMS)',
-                style:
-                    TextStyle(color: p.textPrimary, fontWeight: FontWeight.w600),
+            if (c.status.capabilities.hasSms)
+              ListTile(
+                leading: Icon(Icons.sms_rounded, color: p.warning),
+                title: Text(
+                  'رسائل الشريحة (SMS)',
+                  style: TextStyle(
+                      color: p.textPrimary, fontWeight: FontWeight.w600),
+                ),
+                onTap: () {
+                  Navigator.pop(context);
+                  _openSmsInboxSheet();
+                },
               ),
-              onTap: () {
-                Navigator.pop(context);
-                _openSmsInboxSheet();
-              },
-            ),
-            ListTile(
-              leading: Icon(Icons.qr_code_2_rounded, color: p.info),
-              title: Text(
-                'باركود مشاركة الواي فاي',
-                style:
-                    TextStyle(color: p.textPrimary, fontWeight: FontWeight.w600),
+            if (c.status.ssid.isNotEmpty)
+              ListTile(
+                leading: Icon(Icons.qr_code_2_rounded, color: p.info),
+                title: Text(
+                  'باركود مشاركة الواي فاي',
+                  style: TextStyle(
+                      color: p.textPrimary, fontWeight: FontWeight.w600),
+                ),
+                onTap: () {
+                  Navigator.pop(context);
+                  showWifiQrSheet(context, c);
+                },
               ),
-              onTap: () {
-                Navigator.pop(context);
-                showWifiQrSheet(context, c);
-              },
-            ),
             ListTile(
               leading: Icon(Icons.router_rounded, color: p.accentPrimary),
               title: Text(

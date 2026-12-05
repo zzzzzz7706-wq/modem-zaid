@@ -14,6 +14,7 @@ class SmartModemProfile {
   final String pageTitle;
   final String detectedProtocol;
   final ModemFamily? familyHint;
+  final ModemAuthMode? authModeHint;
   final String loginAction;
   final String usernameField;
   final String passwordField;
@@ -24,6 +25,10 @@ class SmartModemProfile {
   final List<String> discoveredEndpoints;
   final List<String> statusEndpoints;
   final List<String> wifiEndpoints;
+  final List<String> deviceEndpoints;
+  final List<String> bandEndpoints;
+  final List<String> smsEndpoints;
+  final List<String> adminEndpoints;
   final List<String> rebootEndpoints;
   final Map<String, String> probedApiResults;
 
@@ -35,6 +40,7 @@ class SmartModemProfile {
     this.pageTitle = '',
     this.detectedProtocol = '',
     this.familyHint,
+    this.authModeHint,
     this.loginAction = '',
     this.usernameField = '',
     this.passwordField = '',
@@ -45,6 +51,10 @@ class SmartModemProfile {
     this.discoveredEndpoints = const [],
     this.statusEndpoints = const [],
     this.wifiEndpoints = const [],
+    this.deviceEndpoints = const [],
+    this.bandEndpoints = const [],
+    this.smsEndpoints = const [],
+    this.adminEndpoints = const [],
     this.rebootEndpoints = const [],
     this.probedApiResults = const {},
   });
@@ -109,7 +119,7 @@ class SmartModemProfiler {
   );
 
   static final RegExp _priorityScript = RegExp(
-    r'(?:login|auth|config|service|api|main|app|common|index|home|status|router|modem|util|ajax|http|cgi)',
+    r'(?:login|auth|config|service|api|main|app|common|index|home|status|wifi|wlan|device|sms|router|modem|util|ajax|http|cgi)',
     caseSensitive: false,
   );
 
@@ -118,7 +128,8 @@ class SmartModemProfiler {
     String path,
     String localIp, {
     int port = 80,
-    Duration timeout = const Duration(milliseconds: 1600),
+    Map<String, String>? extraHeaders,
+    Duration timeout = const Duration(milliseconds: 1500),
   }) async {
     Socket? sock;
     try {
@@ -129,12 +140,14 @@ class SmartModemProfiler {
         timeout: timeout,
       );
       final hostHdr = port == 80 ? ip : '$ip:$port';
-      final req = 'GET $path HTTP/1.1\r\n'
-          'Host: $hostHdr\r\n'
-          'User-Agent: Mozilla/5.0 (Linux; Android) ModemZaid\r\n'
-          'Accept: */*\r\n'
-          'Connection: close\r\n\r\n';
-      sock.add(utf8.encode(req));
+      final sb = StringBuffer()
+        ..write('GET $path HTTP/1.1\r\n')
+        ..write('Host: $hostHdr\r\n')
+        ..write('User-Agent: Mozilla/5.0 (Linux; Android) ModemZaid\r\n')
+        ..write('Accept: */*\r\n');
+      extraHeaders?.forEach((k, v) => sb.write('$k: $v\r\n'));
+      sb.write('Connection: close\r\n\r\n');
+      sock.add(utf8.encode(sb.toString()));
       await sock.flush();
       final raw = await ModemDetector.readHttpResponseBytes(
         sock,
@@ -158,7 +171,7 @@ class SmartModemProfiler {
   }
 
   /// Extracts candidate `<script src="...">` paths from HTML, prioritizing app/login JS.
-  static List<String> extractAppScriptPaths(String html) {
+  static List<String> extractAppScriptPaths(String html, {int maxCount = 5}) {
     final all = <String>[];
     final seen = <String>{};
     for (final m in RegExp(
@@ -184,10 +197,10 @@ class SmartModemProfiler {
       final bp = _priorityScript.hasMatch(b) ? 0 : 1;
       return ap.compareTo(bp);
     });
-    return all.take(4).toList();
+    return all.take(maxCount).toList();
   }
 
-  /// Fast introspection of already-fetched HTML plus up to 4 small app JS scripts.
+  /// Fast introspection of already-fetched HTML plus up to 5 small app JS scripts.
   static Future<SmartModemProfile> profileFromHtml({
     required String ip,
     required String localIp,
@@ -195,6 +208,7 @@ class SmartModemProfiler {
     required Map<String, String> headers,
     String scheme = 'http',
     int port = 80,
+    Map<String, String>? authHeaders,
     Map<String, String> probedApiResults = const {},
   }) async {
     final scripts = extractAppScriptPaths(html);
@@ -204,7 +218,13 @@ class SmartModemProfiler {
     if (scripts.isNotEmpty) {
       final fetched = await Future.wait(
         scripts.map((path) async {
-          final body = await _fetchSmallText(ip, path, localIp, port: port);
+          final body = await _fetchSmallText(
+            ip,
+            path,
+            localIp,
+            port: port,
+            extraHeaders: authHeaders,
+          );
           return (path, body);
         }),
       );
@@ -249,17 +269,21 @@ class SmartModemProfiler {
     // 1. Discover API/CGI endpoints from HTML & JS
     final epSet = <String>{};
     final epRegex = RegExp(
-      r'''["'`](\/(?:cgi-bin|goform|reqproc|api|jrd|ubus|action|srv|Forms|boaform|web_whw|xml_action\.cgi|login\.cgi|submitLogin)[^"'`\s?#]{0,60})["'`]''',
+      r'''["'`](\/(?:cgi-bin|cgi|goform|reqproc|api|jrd|ubus|action|srv|Forms|boaform|web_whw|xml_action\.cgi|login\.cgi|submitLogin)[^"'`\s?#]{0,65})["'`]''',
     );
     for (final m in epRegex.allMatches(combined)) {
       final ep = (m.group(1) ?? '').trim();
-      if (ep.length >= 4 && !ep.endsWith('.css') && !ep.endsWith('.png') && !ep.endsWith('.jpg')) {
+      if (ep.length >= 4 &&
+          !ep.endsWith('.css') &&
+          !ep.endsWith('.png') &&
+          !ep.endsWith('.jpg') &&
+          !ep.endsWith('.svg')) {
         epSet.add(ep);
       }
     }
     final endpoints = epSet.toList()..sort();
 
-    // 2. Parse HTML <form> for dynamic login
+    // 2. Parse HTML <form> & inputs for dynamic login + exact login field mode
     String loginAction = '';
     String usernameField = '';
     String passwordField = '';
@@ -269,9 +293,9 @@ class SmartModemProfiler {
       r'<form\b([^>]*)>([\s\S]*?)</form>',
       caseSensitive: false,
     ).firstMatch(html);
+    final inputScope = formMatch != null ? (formMatch.group(2) ?? html) : html;
     if (formMatch != null) {
       final formAttrs = formMatch.group(1) ?? '';
-      final formBody = formMatch.group(2) ?? '';
       final act = RegExp(r'''action\s*=\s*["']?([^"'\s>]+)''', caseSensitive: false)
           .firstMatch(formAttrs)
           ?.group(1)
@@ -279,30 +303,61 @@ class SmartModemProfiler {
       if (act != null && act.isNotEmpty && act != '#') {
         loginAction = act.startsWith('/') ? act : '/$act';
       }
-      for (final inp in RegExp(r'<input\b[^>]*>', caseSensitive: false).allMatches(formBody)) {
-        final tag = inp.group(0)!;
-        final type = RegExp(r'''type\s*=\s*["']?([a-zA-Z]+)''', caseSensitive: false)
-                .firstMatch(tag)
-                ?.group(1)
-                ?.toLowerCase() ??
-            'text';
-        final name = RegExp(r'''name\s*=\s*["']?([^"'\s>]+)''', caseSensitive: false)
-                .firstMatch(tag)
-                ?.group(1)
-                ?.trim() ??
-            '';
-        final val = RegExp(r'''value\s*=\s*["']([^"']*)["']''', caseSensitive: false)
-                .firstMatch(tag)
-                ?.group(1) ??
-            '';
-        if (name.isEmpty) continue;
-        if (type == 'password') {
-          passwordField = name;
-        } else if (type == 'hidden') {
-          hiddenFields[name] = val;
-        } else if ((type == 'text' || type == 'email') && usernameField.isEmpty) {
-          usernameField = name;
-        }
+    }
+    for (final inp in RegExp(r'<input\b[^>]*>', caseSensitive: false).allMatches(inputScope)) {
+      final tag = inp.group(0)!;
+      if (RegExp(r'display\s*:\s*none', caseSensitive: false).hasMatch(tag)) {
+        continue;
+      }
+      final type = RegExp(r'''type\s*=\s*["']?([a-zA-Z]+)''', caseSensitive: false)
+              .firstMatch(tag)
+              ?.group(1)
+              ?.toLowerCase() ??
+          'text';
+      final name = RegExp(r'''(?:name|id)\s*=\s*["']?([^"'\s>]+)''', caseSensitive: false)
+              .firstMatch(tag)
+              ?.group(1)
+              ?.trim() ??
+          '';
+      final val = RegExp(r'''value\s*=\s*["']([^"']*)["']''', caseSensitive: false)
+              .firstMatch(tag)
+              ?.group(1) ??
+          '';
+      if (name.isEmpty) continue;
+      if (type == 'password') {
+        passwordField = name;
+      } else if (type == 'hidden') {
+        hiddenFields[name] = val;
+      } else if ((type == 'text' || type == 'email') &&
+          usernameField.isEmpty &&
+          RegExp(r'user|account|uname|usr|login_?name|admin', caseSensitive: false)
+              .hasMatch(name)) {
+        usernameField = name;
+      }
+    }
+
+    // Infer whether SPA JS asks for username+password vs password-only
+    ModemAuthMode? authHint;
+    if (passwordField.isNotEmpty) {
+      authHint = usernameField.isNotEmpty
+          ? ModemAuthMode.usernameAndPassword
+          : ModemAuthMode.passwordOnly;
+    } else {
+      final hasJsUserSelector = RegExp(
+        r'''(?:#|id\s*=\s*["'])(?:txtUsr|username|user_name|login_user|tbxUserName|account)\b''',
+        caseSensitive: false,
+      ).hasMatch(combined);
+      final hasJsPassSelector = RegExp(
+        r'''(?:#|id\s*=\s*["'])(?:txtPwd|password|pass_word|login_pwd|tbxPassword|passwd)\b''',
+        caseSensitive: false,
+      ).hasMatch(combined);
+      final hardcodedAdminInJs = RegExp(
+        r'''(?:username|UserName|user)\s*:\s*["']admin["']''',
+      ).hasMatch(combined);
+      if (hasJsPassSelector && (hardcodedAdminInJs || !hasJsUserSelector)) {
+        authHint = ModemAuthMode.passwordOnly;
+      } else if (hasJsPassSelector && hasJsUserSelector) {
+        authHint = ModemAuthMode.usernameAndPassword;
       }
     }
 
@@ -329,23 +384,42 @@ class SmartModemProfiler {
     final usesMultiUserLogin =
         combined.contains('LOGIN_MULTI_USER') ||
         RegExp(r'SHOW_LOGIN_USERNAME\s*:\s*true', caseSensitive: false).hasMatch(combined);
+    if (usesMultiUserLogin) {
+      authHint = ModemAuthMode.usernameAndPassword;
+    }
 
-    // 4. Categorize discovered endpoints
+    // 4. Categorize discovered endpoints by feature section
     final statusEps = <String>[];
     final wifiEps = <String>[];
+    final deviceEps = <String>[];
+    final bandEps = <String>[];
+    final smsEps = <String>[];
+    final adminEps = <String>[];
     final rebootEps = <String>[];
     for (final ep in endpoints) {
       final l = ep.toLowerCase();
       if (loginAction.isEmpty && (l.contains('login') || l.contains('auth'))) {
         loginAction = ep;
       }
-      if (l.contains('status') || l.contains('info') || l.contains('sys') || l.contains('wan') || l.contains('device')) {
+      if (l.contains('status') || l.contains('info') || l.contains('sys') || l.contains('wan') || l.contains('signal') || l.contains('sim')) {
         statusEps.add(ep);
       }
-      if (l.contains('wifi') || l.contains('wlan') || l.contains('wireless')) {
+      if (l.contains('wifi') || l.contains('wlan') || l.contains('wireless') || l.contains('ssid')) {
         wifiEps.add(ep);
       }
-      if (l.contains('reboot') || l.contains('restart')) {
+      if (l.contains('client') || l.contains('station') || l.contains('dhcp') || l.contains('host') || l.contains('mac') || l.contains('acl') || l.contains('device')) {
+        deviceEps.add(ep);
+      }
+      if (l.contains('band') || l.contains('lte') || l.contains('netmode') || l.contains('network')) {
+        bandEps.add(ep);
+      }
+      if (l.contains('sms') || l.contains('msg') || l.contains('message')) {
+        smsEps.add(ep);
+      }
+      if (l.contains('passwd') || l.contains('password') || l.contains('admin') || l.contains('account')) {
+        adminEps.add(ep);
+      }
+      if (l.contains('reboot') || l.contains('restart') || l.contains('power') || l.contains('shutdown')) {
         rebootEps.add(ep);
       }
     }
@@ -356,11 +430,27 @@ class SmartModemProfiler {
     if (endpoints.any((e) => e.contains('goform_get_cmd_process') || e.contains('reqproc/proc_get'))) {
       hint = ModemFamily.zteGoform;
       protoLabel = 'ZTE / Star Speed / Qualcomm CGI';
-    } else if (endpoints.any((e) => e.contains('/cgi-bin/http.cgi') || e.contains('/cgi-bin/lua.cgi')) ||
+    } else if (endpoints.any((e) =>
+            e.contains('/cgi-bin/http.cgi') ||
+            e.contains('/cgi-bin/lua.cgi') ||
+            e.contains('/cgi-bin/mycgi.cgi')) ||
         lower.contains('cgi-bin/http.cgi') ||
-        lower.contains('cgi-bin/lua.cgi')) {
+        lower.contains('cgi-bin/lua.cgi') ||
+        lower.contains('cgi-bin/mycgi.cgi')) {
       hint = ModemFamily.tozedZlt;
       protoLabel = 'Tozed / ZLT / Star Speed JSON CGI';
+    } else if (endpoints.any((e) => e.contains('xml_action.cgi')) ||
+        lower.contains('xml_action.cgi')) {
+      hint = combined.contains('wifiSetting.js')
+          ? ModemFamily.marvellUapxc
+          : ModemFamily.notionMifi;
+      protoLabel = combined.contains('wifiSetting.js')
+          ? 'Yemen 4G CPE (UAPXC)'
+          : 'Notion / Vortex / SAM XML API';
+    } else if (endpoints.any((e) => e.contains('/api/webserver/')) ||
+        lower.contains('/api/webserver/')) {
+      hint = ModemFamily.huaweiHilink;
+      protoLabel = 'Huawei HiLink API';
     } else if (endpoints.any((e) => e.contains('/jrd/webapi')) || lower.contains('jrd/webapi')) {
       hint = ModemFamily.universalTranslated;
       protoLabel = 'Alcatel / TCL / Speed 4G JSON-RPC';
@@ -370,16 +460,6 @@ class SmartModemProfiler {
     } else if (endpoints.any((e) => e.startsWith('/ubus')) || lower.contains('luci')) {
       hint = ModemFamily.universalTranslated;
       protoLabel = 'OpenWrt / LuCI ubus';
-    } else if (endpoints.any((e) => e.contains('xml_action.cgi'))) {
-      hint = combined.contains('wifiSetting.js')
-          ? ModemFamily.marvellUapxc
-          : ModemFamily.notionMifi;
-      protoLabel = combined.contains('wifiSetting.js')
-          ? 'Yemen 4G CPE (UAPXC)'
-          : 'Notion / Yemen 4G MiFi';
-    } else if (endpoints.any((e) => e.contains('/api/webserver/'))) {
-      hint = ModemFamily.huaweiHilink;
-      protoLabel = 'Huawei HiLink API';
     } else if (endpoints.isNotEmpty) {
       hint = ModemFamily.universalTranslated;
       protoLabel = 'المترجم الذكي التكيّفي (${endpoints.length} نقطة اتصال)';
@@ -393,6 +473,7 @@ class SmartModemProfiler {
       pageTitle: title,
       detectedProtocol: protoLabel,
       familyHint: hint,
+      authModeHint: authHint,
       loginAction: loginAction,
       usernameField: usernameField,
       passwordField: passwordField,
@@ -403,6 +484,10 @@ class SmartModemProfiler {
       discoveredEndpoints: endpoints,
       statusEndpoints: statusEps,
       wifiEndpoints: wifiEps,
+      deviceEndpoints: deviceEps,
+      bandEndpoints: bandEps,
+      smsEndpoints: smsEps,
+      adminEndpoints: adminEps,
       rebootEndpoints: rebootEps,
       probedApiResults: probedApiResults,
     );

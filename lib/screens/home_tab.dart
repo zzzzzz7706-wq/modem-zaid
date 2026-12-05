@@ -81,7 +81,7 @@ class HomeTab extends StatelessWidget {
                 Row(
                   children: [
                     Text(
-                      'رقم المودم: ',
+                      modemNum.isNotEmpty ? 'رقم المودم: ' : 'البوابة: ',
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
@@ -90,16 +90,20 @@ class HomeTab extends StatelessWidget {
                     ),
                     Flexible(
                       child: Text(
-                        modemNum.isNotEmpty ? modemNum : 'غير مسجل بالشريحة',
+                        modemNum.isNotEmpty
+                            ? modemNum
+                            : (s.lanIp.isNotEmpty
+                                ? s.lanIp
+                                : controller.identity.gatewayIp),
                         textDirection: TextDirection.ltr,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 15,
+                          fontSize: 14.5,
                           fontWeight: FontWeight.w800,
                           color: modemNum.isNotEmpty
                               ? p.accentSecondary
                               : p.textSecondary,
-                          letterSpacing: 0.6,
+                          letterSpacing: 0.5,
                         ),
                       ),
                     ),
@@ -143,12 +147,65 @@ class HomeTab extends StatelessWidget {
     );
   }
 
+  bool _isShortcutSupported(String id, ModemStatus s) {
+    final cap = s.capabilities;
+    switch (id) {
+      case 'wifi':
+        return cap.hasWifiEdit;
+      case 'reboot':
+        return cap.hasReboot;
+      case 'speed':
+        return cap.hasSpeedLimit;
+      case 'admin_pass':
+        return cap.hasAdminPassword;
+      case 'devices':
+        return cap.hasConnectedDevices || cap.hasDeviceBlock;
+      case 'power_off':
+        return cap.hasPowerOff;
+      case 'band_lock':
+        return cap.hasBandLock;
+      case 'wifi_qr':
+        return s.ssid.isNotEmpty;
+      case 'sms':
+        return cap.hasSms;
+      default:
+        return false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = controller.palette;
     final s = controller.status;
-    final enabledShortcuts =
-        controller.shortcuts.where((item) => item.enabled).toList();
+    final cap = s.capabilities;
+    final enabledShortcuts = controller.shortcuts
+        .where((item) => item.enabled && _isShortcutSupported(item.id, s))
+        .toList();
+
+    final metricCards = <Widget>[
+      if (cap.hasBattery) _buildBatteryCard(context, s, p),
+      if (cap.hasDataUsage) _buildDataUsageCard(context, s, p),
+      if (cap.hasSignalMetrics) _buildSignalCard(context, s, p),
+      if (cap.hasConnectedDevices) _buildConnectedDevicesCard(context, s, p),
+    ];
+
+    final cardRows = <Widget>[];
+    for (var i = 0; i < metricCards.length; i += 2) {
+      if (i + 1 < metricCards.length) {
+        cardRows.add(
+          Row(
+            children: [
+              Expanded(child: metricCards[i]),
+              const SizedBox(width: 12),
+              Expanded(child: metricCards[i + 1]),
+            ],
+          ),
+        );
+      } else {
+        cardRows.add(metricCards[i]);
+      }
+      cardRows.add(const SizedBox(height: 12));
+    }
 
     return RefreshIndicator(
       color: p.accentPrimary,
@@ -157,122 +214,107 @@ class HomeTab extends StatelessWidget {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 105),
         children: [
-          // Hero Banner: رقم المودم + فحص الرصيد
+          // Hero Banner: اسم المودم + فحص الرصيد (ورقم المودم إن توفر فعلياً)
           _buildModemHeroBanner(context, s, p),
 
-          // Row 1: البطارية (Right) + استهلاك البيانات (Left)
-          Row(
-            children: [
-              Expanded(child: _buildBatteryCard(context, s, p)),
-              const SizedBox(width: 12),
-              Expanded(child: _buildDataUsageCard(context, s, p)),
-            ],
-          ),
-          const SizedBox(height: 12),
+          // Adaptive Real Metric Cards (only supported sections appear)
+          ...cardRows,
 
-          // Row 2: قوة الإشارة (Right) + الأجهزة المتصلة (Left)
-          Row(
-            children: [
-              Expanded(child: _buildSignalCard(context, s, p)),
-              const SizedBox(width: 12),
-              Expanded(child: _buildConnectedDevicesCard(context, s, p)),
-            ],
-          ),
-          const SizedBox(height: 14),
-
-          // Shortcuts Container Card (الاختصارات)
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: p.bgCard,
-              borderRadius: BorderRadius.circular(22),
-              border: Border.all(color: p.borderSubtle.withOpacity(0.75)),
-            ),
-            child: Column(
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(7),
+          // Shortcuts Container Card (only genuinely supported shortcuts appear)
+          if (enabledShortcuts.isNotEmpty)
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: p.bgCard,
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(color: p.borderSubtle.withOpacity(0.75)),
+              ),
+              child: Column(
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(7),
+                            decoration: BoxDecoration(
+                              color: p.bgElevated,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Icon(
+                              Icons.grid_view_rounded,
+                              size: 18,
+                              color: p.textPrimary,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            'الاختصارات المدعومة',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: p.textPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
+                      InkWell(
+                        borderRadius: BorderRadius.circular(20),
+                        onTap: () => _showEditShortcutsSheet(context),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
                           decoration: BoxDecoration(
                             color: p.bgElevated,
-                            borderRadius: BorderRadius.circular(10),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: p.borderSubtle),
                           ),
-                          child: Icon(
-                            Icons.grid_view_rounded,
-                            size: 18,
-                            color: p.textPrimary,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          'الاختصارات',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: p.textPrimary,
-                          ),
-                        ),
-                      ],
-                    ),
-                    InkWell(
-                      borderRadius: BorderRadius.circular(20),
-                      onTap: () => _showEditShortcutsSheet(context),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: p.bgElevated,
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(color: p.borderSubtle),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              'تعديل الاختصارات',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w600,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                'تعديل الاختصارات',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: p.textSecondary,
+                                ),
+                              ),
+                              const SizedBox(width: 5),
+                              Icon(
+                                Icons.edit_outlined,
+                                size: 14,
                                 color: p.textSecondary,
                               ),
-                            ),
-                            const SizedBox(width: 5),
-                            Icon(
-                              Icons.edit_outlined,
-                              size: 14,
-                              color: p.textSecondary,
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                GridView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: enabledShortcuts.length,
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 3,
-                    mainAxisSpacing: 10,
-                    crossAxisSpacing: 10,
-                    childAspectRatio: 0.94,
+                    ],
                   ),
-                  itemBuilder: (ctx, index) {
-                    final item = enabledShortcuts[index];
-                    return _buildShortcutTile(context, item, p);
-                  },
-                ),
-              ],
+                  const SizedBox(height: 14),
+                  GridView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: enabledShortcuts.length,
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 3,
+                      mainAxisSpacing: 10,
+                      crossAxisSpacing: 10,
+                      childAspectRatio: 0.94,
+                    ),
+                    itemBuilder: (ctx, index) {
+                      final item = enabledShortcuts[index];
+                      return _buildShortcutTile(context, item, p);
+                    },
+                  ),
+                ],
+              ),
             ),
-          ),
         ],
       ),
     );
@@ -409,16 +451,18 @@ class HomeTab extends StatelessWidget {
                   ],
                 ),
               ),
-              const SizedBox(height: 2),
-              Text(
-                s.formattedUptimeClock,
-                textDirection: TextDirection.ltr,
-                style: TextStyle(
-                  fontSize: 10.5,
-                  color: p.textSecondary,
-                  fontWeight: FontWeight.w600,
+              if (s.capabilities.hasUptime) ...[
+                const SizedBox(height: 2),
+                Text(
+                  s.formattedUptimeClock,
+                  textDirection: TextDirection.ltr,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    color: p.textSecondary,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
-              ),
+              ],
             ],
           ),
         ],
@@ -429,7 +473,9 @@ class HomeTab extends StatelessWidget {
   Widget _buildSignalCard(BuildContext context, ModemStatus s, dynamic p) {
     return InkWell(
       borderRadius: BorderRadius.circular(22),
-      onTap: () => showBandLockModal(context, controller),
+      onTap: s.capabilities.hasBandLock
+          ? () => showBandLockModal(context, controller)
+          : null,
       child: Container(
         height: 172,
         padding: const EdgeInsets.all(14),
@@ -549,27 +595,28 @@ class HomeTab extends StatelessWidget {
                 ),
               ),
             ),
-            Align(
-              alignment: Alignment.bottomLeft,
-              child: Container(
-                width: 30,
-                height: 30,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: p.info.withOpacity(0.14),
-                  border: Border.all(color: p.info.withOpacity(0.45)),
-                ),
-                child: Text(
-                  '${s.maxClients}',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                    color: p.info,
+            if (s.capabilities.hasMaxClients && s.maxClients > 0)
+              Align(
+                alignment: Alignment.bottomLeft,
+                child: Container(
+                  width: 30,
+                  height: 30,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: p.info.withOpacity(0.14),
+                    border: Border.all(color: p.info.withOpacity(0.45)),
+                  ),
+                  child: Text(
+                    '${s.maxClients}',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: p.info,
+                    ),
                   ),
                 ),
               ),
-            ),
           ],
         ),
       ),
@@ -761,6 +808,12 @@ class HomeTab extends StatelessWidget {
                     child: ListView(
                       shrinkWrap: true,
                       children: controller.shortcuts
+                          .where(
+                            (sc) => _isShortcutSupported(
+                              sc.id,
+                              controller.status,
+                            ),
+                          )
                           .map(
                             (sc) => SwitchListTile(
                               title: Text(

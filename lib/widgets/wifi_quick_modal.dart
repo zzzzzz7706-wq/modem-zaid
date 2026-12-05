@@ -121,118 +121,127 @@ Future<void> showWifiQuickModal(
                       ),
                     ),
                   ),
-                  const SizedBox(height: 14),
-                  // Hide SSID Toggle Card
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    decoration: BoxDecoration(
-                      color: p.bgElevated.withOpacity(0.65),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: p.borderSubtle),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(Icons.visibility_off_outlined, color: p.textSecondary),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'إخفاء اسم الشبكة',
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w700,
-                                  color: p.textPrimary,
+                  if (s.capabilities.hasHideSsid) ...[
+                    const SizedBox(height: 14),
+                    // Hide SSID Toggle Card
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: p.bgElevated.withOpacity(0.65),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: p.borderSubtle),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.visibility_off_outlined,
+                              color: p.textSecondary),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'إخفاء اسم الشبكة',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: p.textPrimary,
+                                  ),
                                 ),
-                              ),
-                              Text(
-                                'إخفاء شبكة الواي فاي عن الظهور العام.',
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  color: p.textSecondary,
+                                Text(
+                                  'إخفاء شبكة الواي فاي عن الظهور العام.',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: p.textSecondary,
+                                  ),
                                 ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Switch(
-                          value: hideSsid,
-                          activeColor: p.accentSecondary,
-                          onChanged: (v) => setState(() => hideSsid = v),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  // Max Connected Devices Card
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    decoration: BoxDecoration(
-                      color: p.bgElevated.withOpacity(0.65),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: p.borderSubtle),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(Icons.devices_rounded, color: p.textSecondary),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'الحد الأقصى للأجهزة المتصلة',
-                                style: TextStyle(
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: p.textPrimary,
-                                ),
-                              ),
-                              Text(
-                                'اختر حد الأجهزة',
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  color: p.textSecondary,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          decoration: BoxDecoration(
-                            color: p.bgCard,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: p.borderSubtle),
-                          ),
-                          child: DropdownButtonHideUnderline(
-                            child: DropdownButton<int>(
-                              value: maxClients,
-                              dropdownColor: p.bgElevated,
-                              items: List.generate(32, (i) => i + 1)
-                                  .map(
-                                    (n) => DropdownMenuItem(
-                                      value: n,
-                                      child: Text(
-                                        '$n',
-                                        style: TextStyle(
-                                          color: p.textPrimary,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ),
-                                  )
-                                  .toList(),
-                              onChanged: (val) {
-                                if (val != null) setState(() => maxClients = val);
-                              },
+                              ],
                             ),
                           ),
-                        ),
-                      ],
+                          Switch(
+                            value: hideSsid,
+                            activeColor: p.accentSecondary,
+                            onChanged: (v) => setState(() => hideSsid = v),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
+                  ],
+                  if (s.capabilities.hasMaxClients) ...[
+                    const SizedBox(height: 12),
+                    // Max Connected Devices Card
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: p.bgElevated.withOpacity(0.65),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: p.borderSubtle),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.devices_rounded, color: p.textSecondary),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'الحد الأقصى للأجهزة المتصلة',
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: p.textPrimary,
+                                  ),
+                                ),
+                                Text(
+                                  'اختر حد الأجهزة',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: p.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            decoration: BoxDecoration(
+                              color: p.bgCard,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: p.borderSubtle),
+                            ),
+                            child: DropdownButtonHideUnderline(
+                              child: DropdownButton<int>(
+                                value: maxClients,
+                                dropdownColor: p.bgElevated,
+                                items: List.generate(32, (i) => i + 1)
+                                    .map(
+                                      (n) => DropdownMenuItem(
+                                        value: n,
+                                        child: Text(
+                                          '$n',
+                                          style: TextStyle(
+                                            color: p.textPrimary,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ),
+                                    )
+                                    .toList(),
+                                onChanged: (val) {
+                                  if (val != null) {
+                                    setState(() => maxClients = val);
+                                  }
+                                },
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 20),
                   // Action Buttons
                   Row(

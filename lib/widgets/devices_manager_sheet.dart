@@ -381,7 +381,6 @@ class _DevicesManagerPanelState extends State<DevicesManagerPanel> {
               ],
             ),
             const SizedBox(height: 10),
-            // 3 Filter Chips: متصل الآن | سبق اتصالها | المحظورة
             Row(
               children: [
                 _tabPill(
@@ -397,13 +396,15 @@ class _DevicesManagerPanelState extends State<DevicesManagerPanel> {
                   activeColor: p.info,
                   p: p,
                 ),
-                const SizedBox(width: 6),
-                _tabPill(
-                  index: 2,
-                  label: 'المحظورة (${blockedDevices.length})',
-                  activeColor: p.danger,
-                  p: p,
-                ),
+                if (s.capabilities.hasDeviceBlock) ...[
+                  const SizedBox(width: 6),
+                  _tabPill(
+                    index: 2,
+                    label: 'المحظورة (${blockedDevices.length})',
+                    activeColor: p.danger,
+                    p: p,
+                  ),
+                ],
               ],
             ),
             const SizedBox(height: 12),

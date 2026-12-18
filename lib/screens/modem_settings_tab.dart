@@ -1185,6 +1185,58 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
                       ],
                     ),
                     const Divider(),
+                    // 0. Instant Built-in Arabized & Branded Modem WebUI (تطوير زيد الريمي)
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: p.success,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        c.openBrandedModemWebUi();
+                      },
+                      icon: const Icon(Icons.language_rounded, size: 20),
+                      label: const Text(
+                        'فتح واجهة المودم المعربة • تطوير زيد الريمي',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                        side: BorderSide(color: p.accentPrimary),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      onPressed: c.isBusyAction
+                          ? null
+                          : () async {
+                              final res = await c.forceModemArabicLocale();
+                              if (ctx.mounted) {
+                                setSheet(() => actionFeedback = res.$2);
+                              }
+                            },
+                      icon: Icon(Icons.translate_rounded,
+                          size: 18, color: p.accentPrimary),
+                      label: Text(
+                        'إجبار تعريب لغة المودم الداخلية (NVRAM)',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: p.textPrimary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
                     // 1. Live System Ports Status (ADB / Telnet / SSH / FTP)
                     Text(
                       '1. فحص منافذ النظام المفتوحة في المودم (${c.identity.gatewayIp})',
@@ -1327,6 +1379,33 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
                           fontWeight: FontWeight.w700,
                           color: p.textPrimary,
                         ),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          'تطوير زيد الريمي',
+                          'زيد الريمي 4G',
+                          'Zaid Al-Raimi 4G',
+                        ]
+                            .map(
+                              (preset) => ActionChip(
+                                backgroundColor: p.bgElevated,
+                                side: BorderSide(color: p.borderSubtle),
+                                label: Text(
+                                  preset,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: p.accentSecondary,
+                                  ),
+                                ),
+                                onPressed: () => setSheet(
+                                  () => lcdTextCtrl.text = preset,
+                                ),
+                              ),
+                            )
+                            .toList(),
                       ),
                       const SizedBox(height: 6),
                       Text(

@@ -71,4 +71,25 @@ class WifiNetworkBinder {
       await _channel.invokeMethod<bool>('unbind');
     } catch (_) {}
   }
+
+  /// Opens the connected modem's live WebUI inside a native Android Wi-Fi-bound
+  /// WebView with automatic Arabic translation and custom developer branding.
+  static Future<bool> openBrandedModemWebUi({
+    required String url,
+    required String username,
+    required String password,
+    String signature = 'تطوير زيد الريمي',
+  }) async {
+    try {
+      final ok = await _channel.invokeMethod<bool>('openBrandedWebUi', {
+        'url': url,
+        'username': username,
+        'password': password,
+        'signature': signature,
+      });
+      return ok == true;
+    } catch (_) {
+      return false;
+    }
+  }
 }

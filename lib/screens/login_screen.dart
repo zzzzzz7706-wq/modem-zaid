@@ -816,11 +816,11 @@ class _LoginScreenState extends State<LoginScreen>
                       ],
                       const SizedBox(height: 24),
                       Text(
-                        'مودم زيد • الإصدار 1.5.0',
+                        'مودم زيد v2.1.0 • تطوير زيد الريمي',
                         style: TextStyle(
-                          color: p.textSecondary.withOpacity(0.75),
+                          color: p.textSecondary.withOpacity(0.85),
                           fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
                     ],

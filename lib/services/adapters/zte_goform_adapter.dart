@@ -1597,4 +1597,26 @@ class ZteGoformAdapter extends ModemAdapter {
           : 'تم فحص التحديثات: لا يوجد تحديث هوائي جديد حالياً.'
     );
   }
+
+  @override
+  Future<(bool, String)> forceArabicLocale({
+    String signature = 'تطوير زيد الريمي',
+  }) async {
+    final ok = await _setCmd({
+      'goformId': 'SET_LANGUAGE',
+      'Language': 'ar',
+      'lang': 'ar',
+      'locale': 'ar',
+    });
+    if (ok) {
+      return (
+        true,
+        'تم تفعيل اللغة العربية في إعدادات المودم الأصلية (NVRAM) بنجاح! (ستبقى مفعلة حتى عمل ضبط مصنع، ويمكنك أيضاً فتح واجهة المودم المعربة • $signature).'
+      );
+    }
+    return (
+      false,
+      'لا تتوفر حزمة عربية مخفية في هذا الإصدار — افتح (واجهة المودم المعربة • $signature) لتصفحه بالعربية الكاملة.'
+    );
+  }
 }

@@ -72,6 +72,7 @@ class AppController extends ChangeNotifier {
 
   List<ShortcutItemConfig> _shortcuts = const [
     ShortcutItemConfig(id: 'wifi', title: 'إعدادات الواي فاي', enabled: true),
+    ShortcutItemConfig(id: 'branded_webui', title: 'واجهة المودم المعربة', enabled: true),
     ShortcutItemConfig(id: 'mobile_data', title: 'بيانات الإنترنت', enabled: true),
     ShortcutItemConfig(id: 'speed', title: 'تحديد السرعة', enabled: true),
     ShortcutItemConfig(id: 'band_lock', title: 'تثبيت الترددات', enabled: true),
@@ -927,6 +928,33 @@ class AppController extends ChangeNotifier {
       _isBusyAction = false;
       notifyListeners();
     }
+  }
+
+  Future<(bool, String)> forceModemArabicLocale() async {
+    if (_adapter == null) return (false, 'لا يوجد اتصال نشط بالمودم.');
+    _isBusyAction = true;
+    notifyListeners();
+    try {
+      final res =
+          await _adapter!.forceArabicLocale(signature: 'تطوير زيد الريمي');
+      if (res.$1) _addAlert(res.$2);
+      return res;
+    } finally {
+      _isBusyAction = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> openBrandedModemWebUi() async {
+    final ip = _identity.gatewayIp.trim().isNotEmpty
+        ? _identity.gatewayIp.trim()
+        : '192.168.43.1';
+    return WifiNetworkBinder.openBrandedModemWebUi(
+      url: 'http://$ip/',
+      username: _savedUsername,
+      password: _savedPassword,
+      signature: 'تطوير زيد الريمي',
+    );
   }
 
   @override

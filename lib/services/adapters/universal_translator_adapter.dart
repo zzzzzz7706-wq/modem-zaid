@@ -2115,4 +2115,20 @@ class UniversalTranslatorAdapter extends ModemAdapter {
     }
     return false;
   }
+
+  @override
+  Future<(bool, String)> forceArabicLocale({
+    String signature = 'تطوير زيد الريمي',
+  }) async {
+    if (_isJrdWebApi) {
+      final res = await _jrdCall('SetLanguage', {'Language': 'ar'});
+      if (res != null && res['error'] == null) {
+        return (true, 'تم تحويل لغة واجهة المودم الأصلية إلى العربية بنجاح!');
+      }
+    }
+    return (
+      false,
+      'استخدم زر (واجهة المودم المعربة • $signature) لفتح صفحة المودم بالعربية الكاملة.'
+    );
+  }
 }

@@ -90,4 +90,11 @@ abstract class ModemAdapter {
   /// Queries or triggers the modem's built-in OTA firmware update check.
   Future<(bool, String)> checkFirmwareUpdate() async =>
       (false, 'لا يتوفر خادم تحديث هوائي (OTA) مستجيب لهذا الطراز حالياً.');
+
+  /// Forces hidden Arabic WebUI locale (`ar`) in the modem's NVRAM (erased on factory reset)
+  /// when supported by the firmware.
+  Future<(bool, String)> forceArabicLocale({
+    String signature = 'تطوير زيد الريمي',
+  }) async =>
+      (false, 'هذا الطراز لا يحتوي على حزمة لغة عربية مخفية في ذاكرة الإعدادات — استخدم (واجهة المودم المعربة) لفتحها بالعربية فوراً.');
 }

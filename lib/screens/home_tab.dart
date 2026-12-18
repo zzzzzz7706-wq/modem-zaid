@@ -152,6 +152,8 @@ class HomeTab extends StatelessWidget {
     switch (id) {
       case 'wifi':
         return cap.hasWifiEdit;
+      case 'branded_webui':
+        return true;
       case 'mobile_data':
         return cap.hasCellularSwitch;
       case 'reboot':
@@ -721,6 +723,11 @@ class HomeTab extends StatelessWidget {
         icon = Icons.wifi_rounded;
         color = p.info;
         onTap = () => showWifiQuickModal(context, controller);
+        break;
+      case 'branded_webui':
+        icon = Icons.language_rounded;
+        color = const Color(0xFF10B981);
+        onTap = () => controller.openBrandedModemWebUi();
         break;
       case 'mobile_data':
         final conn = controller.status.wanConnected;

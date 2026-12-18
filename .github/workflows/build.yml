@@ -138,20 +138,21 @@ jobs:
       - name: Build Ultra-Slim Split-ABI Release APKs
         run: |
           flutter build apk --release --split-per-abi --tree-shake-icons --obfuscate --split-debug-info=/tmp/symbols
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ModemZaid-arm64-v2.0.0.apk
-          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk ModemZaid-arm32-v2.0.0.apk
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ModemZaid-arm64-v2.1.0.apk
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk ModemZaid-arm32-v2.1.0.apk
           ls -lh ModemZaid-arm*.apk
 
       - name: Publish Slim APKs to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.0.0
-          name: "مودم زيد v2.0.0 — دعم موسع لمودمات ZLT/TP-Link/Tenda/D-Link/ASR وأدوات النظام والتطوير والشاشة"
+          tag_name: v2.1.0
+          name: "مودم زيد v2.1.0 — واجهة المودم المدمجة المعربة بتوقيع (تطوير زيد الريمي) وإجبار التعريب الداخلي"
           body: |
-            إصدار **مودم زيد v2.0.0 (Modem Zaid)**:
-            - **دعم موسع للأجهزة الجديدة والمستعصية**: إضافة بروتوكول المصادقة الثنائي لمودمات `ZLT / Tozed` (`cmd 232/100/99` و`Lua CGI` لطرازات `S10G, S25a, M30, M60m, M90 Pro, P28, X21`)، وبروتوكول `TP-Link MiFi` (`M7000, M7200, M7350, M7450, M7650`)، ومودمات `Tenda 4G`، و`D-Link / Realtek Boa`، ومودمات `ASR / Vortex / SAM` ذات مسار `/cgi/login.cgi` و`XML Login`، وإصلاح تعارض راوترات `Basic Auth`.
-            - **أدوات النظام والتطوير وتخصيص شاشة المودم (`System & Modding Tools`)**: إضافة فاحص مباشر لمنافذ النظام المفتوحة (`ADB :5555`, `Telnet :23`, `SSH :22`, `FTP :21`)، وزر فتح وضع المطورين (`Unlock ADB / Telnet`) عن بُعد، وفحص تحديثات النظام الرسمية (`OTA Firmware Check`)، وأداة كتابة اسم/توقيع على شاشة المودم (`LCD`).
+            إصدار **مودم زيد v2.1.0 (تطوير زيد الريمي)**:
+            - **متصفح واجهة المودم المدمج المعرب بتوقيع (تطوير زيد الريمي)**: فتح صفحة أي مودم (`192.168.43.1`, `192.168.8.1`, `192.168.0.1`, `192.168.1.1`) مباشرة عبر الواي فاي مع تسجيل دخول تلقائي (`Digest / Basic / Web Form`)، وتعريب فوري لجميع القوائم والأزرار الإنجليزية والصينية، وتثبيت شعار وتوقيع **تعريب وتطوير: زيد الريمي** داخل الصفحة بدون زيادة في حجم التطبيق.
+            - **إجبار تعريب لغة المودم الداخلية (`Force NVRAM Arabic Locale`)**: إرسال أمر تحويل لغة المودم الأصلية إلى العربية (`ar`) في ذاكرة الإعدادات لجميع المودمات التي تحتوي على حزمة عربية مخفية (`ZTE / StarSpeed / Huawei / ZLT / Notion / Alcatel`).
+            - **قوالب جاهزة لشاشة المودم (`LCD`)**: أزرار سريعة لكتابة **تطوير زيد الريمي** أو **زيد الريمي 4G** على شاشة المودم الخارجية بنقرة واحدة.
           files: |
-            ModemZaid-arm64-v2.0.0.apk
-            ModemZaid-arm32-v2.0.0.apk
+            ModemZaid-arm64-v2.1.0.apk
+            ModemZaid-arm32-v2.1.0.apk
           make_latest: true

@@ -1609,19 +1609,29 @@ class NotionMifiAdapter extends ModemAdapter {
 
   @override
   Future<(bool, String)> unlockDeveloperMode() async {
-    final ok = await _postXml(
+    await _postXml(
       'device_management',
       '<device_management><adb_enable>1</adb_enable><debug_mode>1</debug_mode></device_management>',
     );
-    if (ok) {
-      return (
-        true,
-        'تم إرسال تفعيل وضع التصحيح للمودم (ASR / Marvell). افحص المنافذ أدناه للتأكد من استجابة النظام.'
-      );
+    bool anyOpen = false;
+    for (final p in [5555, 23]) {
+      try {
+        final s = await ModemDetector.connectLanSocket(
+          gatewayIp,
+          p,
+          localIp: localClientIp,
+          timeout: const Duration(milliseconds: 700),
+        );
+        s.destroy();
+        anyOpen = true;
+      } catch (_) {}
+    }
+    if (anyOpen) {
+      return (true, 'تم فتح منفذ المطورين (ADB / Telnet) في المودم بنجاح!');
     }
     return (
       false,
-      'مودمات ASR/Marvell المقفلة تتطلب التفليش عبر الكمبيوتر بكيبل USB لتعديل ملفات الشاشة أو النظام.'
+      'معالج هذا المودم (ASR / Marvell RTOS) لا يحتوي على منافذ ADB/Telnet عبر الواي فاي — افتح (واجهة المودم المعربة • تطوير زيد الريمي) أو خصص شاشة الـ LCD أدناه.'
     );
   }
 
@@ -1636,5 +1646,29 @@ class NotionMifiAdapter extends ModemAdapter {
       return (true, 'تم فحص التحديث الهوائي (FOTA): المودم يعمل بأحدث نظام.');
     }
     return (false, 'خيار التحديث الهوائي غير مفعل في هذا الطراز (يتم التحديث عبر ملف USB فقط).');
+  }
+
+  @override
+  Future<(bool, String)> forceArabicLocale({
+    String signature = 'تطوير زيد الريمي',
+  }) async {
+    final ok1 = await _postXml(
+      'locale',
+      '<locale><language>ar</language><lang>ar</lang></locale>',
+    );
+    final ok2 = await _postXml(
+      'custom',
+      '<custom><language>ar</language></custom>',
+    );
+    if (ok1 || ok2) {
+      return (
+        true,
+        'تم إرسال وحفظ اللغة العربية (ar) في ذاكرة الإعدادات (NVRAM). إذا لم يكن بالمودم حزمة عربية داخلية، افتح (واجهة المودم المعربة • $signature) لتصفحه بالعربية الكاملة.'
+      );
+    }
+    return (
+      false,
+      'هذا الطراز لا يحتوي على حزمة عربية داخلية — استخدم زر (واجهة المودم المعربة • $signature) لفتحه بالعربية الكاملة.'
+    );
   }
 }

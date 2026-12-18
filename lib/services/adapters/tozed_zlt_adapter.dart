@@ -860,4 +860,25 @@ class TozedZltAdapter extends ModemAdapter {
     }
     return (false, 'رفض المودم تفعيل منفذ ADB/Telnet في هذا الإصدار.');
   }
+
+  @override
+  Future<(bool, String)> forceArabicLocale({
+    String signature = 'تطوير زيد الريمي',
+  }) async {
+    final r = await _call(
+      105,
+      method: 'POST',
+      extra: {'language': 'ar', 'tz_language': 'ar', 'lang': 'ar'},
+    );
+    if (r != null && r['success'] != false) {
+      return (
+        true,
+        'تم حفظ اللغة العربية في إعدادات مودم ZLT/Tozed بنجاح!'
+      );
+    }
+    return (
+      false,
+      'استخدم زر (واجهة المودم المعربة • $signature) لفتح صفحة المودم بالعربية الكاملة.'
+    );
+  }
 }

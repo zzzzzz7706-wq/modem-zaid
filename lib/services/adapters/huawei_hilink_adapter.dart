@@ -805,4 +805,29 @@ class HuaweiHilinkAdapter extends ModemAdapter {
     }
     return (true, 'تم فحص خادم التحديثات: نظام المودم محدث لآخر إصدار متاح.');
   }
+
+  @override
+  Future<(bool, String)> forceArabicLocale({
+    String signature = 'تطوير زيد الريمي',
+  }) async {
+    final ok1 = await _apiPost(
+      '/api/language/current-language',
+      '<request><CurrentLanguage>ar-sa</CurrentLanguage></request>',
+    );
+    final ok2 = ok1 ||
+        await _apiPost(
+          '/api/language/current-language',
+          '<request><CurrentLanguage>ar</CurrentLanguage></request>',
+        );
+    if (ok1 || ok2) {
+      return (
+        true,
+        'تم تحويل لغة واجهة مودم هواوي الأصلية إلى العربية بنجاح!'
+      );
+    }
+    return (
+      false,
+      'استخدم زر (واجهة المودم المعربة • $signature) لفتح صفحة المودم بالعربية الكاملة.'
+    );
+  }
 }

@@ -611,6 +611,15 @@ class _MainShellState extends State<MainShell> {
                       color: Colors.white,
                     ),
                   ),
+                  const SizedBox(height: 2),
+                  const Text(
+                    'تطوير زيد الريمي',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFFE9D5FF),
+                    ),
+                  ),
                   const SizedBox(height: 4),
                   Text(
                     '${c.identity.modelName} • ${c.identity.gatewayIp}',
@@ -633,6 +642,18 @@ class _MainShellState extends State<MainShell> {
                   ],
                 ],
               ),
+            ),
+            ListTile(
+              leading: Icon(Icons.language_rounded, color: p.success),
+              title: Text(
+                'واجهة المودم المعربة (زيد الريمي)',
+                style:
+                    TextStyle(color: p.textPrimary, fontWeight: FontWeight.w700),
+              ),
+              onTap: () {
+                Navigator.pop(context);
+                c.openBrandedModemWebUi();
+              },
             ),
             ListTile(
               leading: Icon(Icons.account_balance_wallet_rounded,

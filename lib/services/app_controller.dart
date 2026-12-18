@@ -1013,6 +1013,39 @@ class AppController extends ChangeNotifier {
     );
   }
 
+  Future<(bool, String)> applyModemScreenCustomization({
+    required String primaryText,
+    String? secondaryText,
+    String? passwordText,
+    String? customOperator,
+  }) async {
+    if (customOperator != null) {
+      await updateDeveloperCustomization(customOperator: customOperator);
+    }
+    if (_adapter == null) {
+      return (false, 'لا يوجد اتصال نشط بالمودم.');
+    }
+    _isBusyAction = true;
+    notifyListeners();
+    try {
+      final res = await _adapter!.updateModemScreenDisplay(
+        primaryText: primaryText,
+        secondaryText: secondaryText,
+        passwordText: passwordText,
+        currentStatus: _status,
+      );
+      if (res.$1) {
+        _addAlert(res.$2);
+        await Future.delayed(const Duration(milliseconds: 900));
+        await refreshStatus(silent: true, full: true);
+      }
+      return res;
+    } finally {
+      _isBusyAction = false;
+      notifyListeners();
+    }
+  }
+
   @override
   void dispose() {
     _wifiWatchTimer?.cancel();

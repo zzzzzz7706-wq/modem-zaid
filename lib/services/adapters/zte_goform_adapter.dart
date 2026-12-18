@@ -59,6 +59,7 @@ class ZteGoformAdapter extends ModemAdapter {
       : (useReqProc ? '/reqproc/proc_post' : '/goform/goform_set_cmd_process');
 
   bool _usesSha256 = false;
+  bool _primaryUses5g = false;
   final bool passwordOnly;
 
   Map<String, String> get _headers => {
@@ -201,6 +202,9 @@ class ZteGoformAdapter extends ModemAdapter {
         '/index.html',
         '/js/service.js',
         '/js/config/config.js',
+        '/js/wifi/wifi_basic.js',
+        '/js/wifi/wifi_advance.js',
+        '/js/adm/others.js',
         '/js/network/net_select.js',
         '/js/network/band_selection.js',
         '/js/network/speed_limit.js',
@@ -949,6 +953,7 @@ class ZteGoformAdapter extends ModemAdapter {
     final pass5Enc = _pickStr(data, ['m_WPAPSK1_encode']);
     final pass5 = pass5Raw.isNotEmpty ? pass5Raw : _decodeMaybeBase64(pass5Enc);
 
+    _primaryUses5g = ssid24.isEmpty && ssid5.isNotEmpty;
     final hasBothBands = ssid24.isNotEmpty && ssid5.isNotEmpty && ssid24 != ssid5;
     final primarySsid = ssid24.isNotEmpty ? ssid24 : ssid5;
     final primaryPass = ssid24.isNotEmpty
@@ -1192,12 +1197,24 @@ class ZteGoformAdapter extends ModemAdapter {
     required bool hideSsid,
     required int maxClients,
   }) async {
+    if (_primaryUses5g) {
+      return updateWifi5g(
+        ssid: ssid,
+        password: password,
+        hideSsid: hideSsid,
+        maxClients: maxClients,
+        enabled: true,
+      );
+    }
+    final hideVal = hideSsid ? '1' : '0';
     return _setCmd({
       'goformId': 'SET_WIFI_INFO',
       'SSID1': ssid,
       'WPAPSK1': password,
       'WPAPSK1_encode': base64Encode(utf8.encode(password)),
-      'HideSSID': hideSsid ? '1' : '0',
+      'HideSSID': hideVal,
+      'broadcastSSID': hideVal,
+      'NoForwarding': '0',
       'MAX_Access_num': '$maxClients',
       'AuthMode': 'WPA2PSK',
       'EncrypType': 'AES',
@@ -1212,12 +1229,15 @@ class ZteGoformAdapter extends ModemAdapter {
     required int maxClients,
     bool enabled = true,
   }) async {
+    final hideVal = hideSsid ? '1' : '0';
     if (await _setCmd({
       'goformId': 'SET_WIFI_INFO',
       'm_SSID': ssid,
       'm_WPAPSK1': password,
       'm_WPAPSK1_encode': base64Encode(utf8.encode(password)),
-      'm_HideSSID': hideSsid ? '1' : '0',
+      'm_HideSSID': hideVal,
+      'm_broadcastSSID': hideVal,
+      'm_NoForwarding': '0',
       'm_MAX_Access_num': '$maxClients',
       'm_ssid_enable': enabled ? '1' : '0',
       'm_AuthMode': 'WPA2PSK',
@@ -1229,7 +1249,9 @@ class ZteGoformAdapter extends ModemAdapter {
       'goformId': 'SET_WIFI_5G_INFO',
       'm_SSID': ssid,
       'm_WPAPSK1': password,
-      'm_HideSSID': hideSsid ? '1' : '0',
+      'm_WPAPSK1_encode': base64Encode(utf8.encode(password)),
+      'm_HideSSID': hideVal,
+      'm_broadcastSSID': hideVal,
       'm_MAX_Access_num': '$maxClients',
       'm_ssid_enable': enabled ? '1' : '0',
     });
@@ -1563,11 +1585,40 @@ class ZteGoformAdapter extends ModemAdapter {
       'goformId': 'ADB_SETTING',
       'adb_switch': '1',
       'adb_enable': '1',
+      'adb_tcp': '1',
+      'adb_port': '5555',
     });
-    if (r1 || r2 || r3) {
+    final r4 = await _setCmd({
+      'goformId': 'OPEN_TELNET',
+      'telnet_switch': '1',
+      'telnet_enable': '1',
+    });
+
+    bool tcpOpen = false;
+    for (final port in [5555, 23]) {
+      try {
+        final s = await ModemDetector.connectLanSocket(
+          gatewayIp,
+          port,
+          localIp: localClientIp,
+          timeout: const Duration(milliseconds: 700),
+        );
+        s.destroy();
+        tcpOpen = true;
+        break;
+      } catch (_) {}
+    }
+
+    if (tcpOpen) {
       return (
         true,
-        'تم تفعيل وضع المطورين (ADB / Debug Mode) في المودم بنجاح! يمكنك الآن التوصيل بكيبل USB أو الشبكة لتعديل ملفات الواجهة وتعريب الشاشة.'
+        'تم فتح منافذ المطورين (ADB 5555 / Telnet 23) عبر الواي فاي مباشرة!'
+      );
+    }
+    if (r1 || r2 || r3 || r4) {
+      return (
+        true,
+        'تم تفعيل وضع المطورين (USB ADB Debug) في المودم! (يعمل عند التوصيل بكيبل USB، بينما منافذ الواي فاي 5555/23 مقفلة من النظام؛ يمكنك تخصيص شاشة المودم وصفحة الويب من الأدوات أدناه فوراً).'
       );
     }
     return (
@@ -1617,6 +1668,116 @@ class ZteGoformAdapter extends ModemAdapter {
     return (
       false,
       'لا تتوفر حزمة عربية مخفية في هذا الإصدار — افتح (واجهة المودم المعربة • $signature) لتصفحه بالعربية الكاملة.'
+    );
+  }
+
+  @override
+  Future<(bool, String)> updateModemScreenDisplay({
+    required String primaryText,
+    String? secondaryText,
+    String? passwordText,
+    required ModemStatus currentStatus,
+  }) async {
+    final pText = primaryText.trim();
+    final sText = (secondaryText ?? '').trim();
+    final newPass = (passwordText != null && passwordText.trim().length >= 8)
+        ? passwordText.trim()
+        : currentStatus.wifiPassword;
+
+    // Probe live Wi-Fi & AP mode state so we update the exact band(s) shown on the LCD screen
+    final live = await _safeGetGroup(
+      const ['SSID1', 'm_SSID', 'm_ssid_enable', 'WlanAPMode'],
+      const ['SSID1', 'm_SSID'],
+    );
+    final live24 = _pickStr(live, ['SSID1']);
+    final live5 = _pickStr(live, ['m_SSID']);
+    final is5gOnly = (live24.isEmpty && live5.isNotEmpty) || _primaryUses5g;
+
+    // Best-effort device/display label NVRAM update if firmware supports it
+    await _setCmd({
+      'goformId': 'SET_DEVICE_NAME',
+      'device_name': pText,
+    });
+
+    bool okPrimary = false;
+    bool okSecondary = false;
+
+    if (is5gOnly && sText.isEmpty) {
+      // StarSpeed MF600 in 5.8GHz mode (`MF600-5.8G-...`): update `m_SSID` directly!
+      okPrimary = await updateWifi5g(
+        ssid: pText,
+        password: newPass,
+        hideSsid: currentStatus.isHiddenSsid,
+        maxClients: currentStatus.maxClients > 0 ? currentStatus.maxClients : 10,
+        enabled: true,
+      );
+      if (!okPrimary) {
+        okPrimary = await _setCmd({
+          'goformId': 'SET_WIFI_INFO',
+          'SSID1': pText,
+          'm_SSID': pText,
+          'WPAPSK1': newPass,
+          'WPAPSK1_encode': base64Encode(utf8.encode(newPass)),
+          'm_WPAPSK1': newPass,
+          'm_WPAPSK1_encode': base64Encode(utf8.encode(newPass)),
+          'HideSSID': currentStatus.isHiddenSsid ? '1' : '0',
+          'broadcastSSID': currentStatus.isHiddenSsid ? '1' : '0',
+          'm_HideSSID': currentStatus.isHiddenSsid ? '1' : '0',
+          'm_broadcastSSID': currentStatus.isHiddenSsid ? '1' : '0',
+        });
+      }
+    } else {
+      okPrimary = await _setCmd({
+        'goformId': 'SET_WIFI_INFO',
+        'SSID1': pText,
+        'WPAPSK1': newPass,
+        'WPAPSK1_encode': base64Encode(utf8.encode(newPass)),
+        'HideSSID': currentStatus.isHiddenSsid ? '1' : '0',
+        'broadcastSSID': currentStatus.isHiddenSsid ? '1' : '0',
+        'NoForwarding': '0',
+        'MAX_Access_num':
+            '${currentStatus.maxClients > 0 ? currentStatus.maxClients : 10}',
+        'AuthMode': 'WPA2PSK',
+        'EncrypType': 'AES',
+      });
+      if (sText.isNotEmpty) {
+        final pass5 = currentStatus.wifi5gPassword.isNotEmpty
+            ? currentStatus.wifi5gPassword
+            : newPass;
+        okSecondary = await updateWifi5g(
+          ssid: sText,
+          password: pass5,
+          hideSsid: currentStatus.isHidden5gSsid,
+          maxClients:
+              currentStatus.maxClients5g > 0 ? currentStatus.maxClients5g : 10,
+          enabled: true,
+        );
+      } else if (live5.isNotEmpty && live5 == currentStatus.ssid) {
+        // Also sync 5.8GHz if it was mirroring the main screen line
+        await updateWifi5g(
+          ssid: pText,
+          password: currentStatus.wifi5gPassword.isNotEmpty
+              ? currentStatus.wifi5gPassword
+              : newPass,
+          hideSsid: currentStatus.isHidden5gSsid,
+          maxClients:
+              currentStatus.maxClients5g > 0 ? currentStatus.maxClients5g : 10,
+          enabled: true,
+        );
+      }
+    }
+
+    if (okPrimary || okSecondary) {
+      return (
+        true,
+        sText.isNotEmpty && okSecondary
+            ? 'تم تحديث شاشة المودم بنجاح: السطر الأول ($pText) والسطر الثاني ($sText)! (ملاحظة: إذا تغير اسم الواي فاي قد تحتاج لإعادة الاتصال بالشبكة الجديدة).'
+            : 'تم تحديث شاشة المودم بنجاح ليظهر عليها ($pText)! (ملاحظة: إذا تغير اسم الواي فاي أعد الاتصال بالاسم الجديد).'
+      );
+    }
+    return (
+      false,
+      'رفض المودم النص المدخل — بعض شاشات المودمات تقبل الحروف الإنجليزية والأرقام فقط بدون رموز خاصة (جرّب زر Zaid Al-Raimi 4G).'
     );
   }
 }

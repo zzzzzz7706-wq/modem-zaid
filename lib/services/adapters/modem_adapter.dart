@@ -97,4 +97,46 @@ abstract class ModemAdapter {
     String signature = 'تطوير زيد الريمي',
   }) async =>
       (false, 'هذا الطراز لا يحتوي على حزمة لغة عربية مخفية في ذاكرة الإعدادات — استخدم (واجهة المودم المعربة) لفتحها بالعربية فوراً.');
+
+  /// Updates the text lines shown on the modem's physical LCD screen
+  /// (primary line, optional secondary 5GHz/dual line, and optional Wi-Fi Key line).
+  Future<(bool, String)> updateModemScreenDisplay({
+    required String primaryText,
+    String? secondaryText,
+    String? passwordText,
+    required ModemStatus currentStatus,
+  }) async {
+    final newPass = (passwordText != null && passwordText.trim().length >= 8)
+        ? passwordText.trim()
+        : currentStatus.wifiPassword;
+    final ok1 = await updateWifi(
+      ssid: primaryText.trim(),
+      password: newPass,
+      hideSsid: currentStatus.isHiddenSsid,
+      maxClients: currentStatus.maxClients > 0 ? currentStatus.maxClients : 10,
+    );
+    bool ok2 = false;
+    final sec = (secondaryText ?? '').trim();
+    if (sec.isNotEmpty && currentStatus.capabilities.hasDualBandWifi) {
+      ok2 = await updateWifi5g(
+        ssid: sec,
+        password: currentStatus.wifi5gPassword.isNotEmpty
+            ? currentStatus.wifi5gPassword
+            : newPass,
+        hideSsid: currentStatus.isHidden5gSsid,
+        maxClients:
+            currentStatus.maxClients5g > 0 ? currentStatus.maxClients5g : 10,
+        enabled: true,
+      );
+    }
+    if (ok1 || ok2) {
+      return (
+        true,
+        sec.isNotEmpty && ok2
+            ? 'تم تحديث السطر الأول ($primaryText) والسطر الثاني ($sec) على شاشة المودم بنجاح!'
+            : 'تم تحديث النص الظاهر على شاشة المودم ($primaryText) بنجاح!'
+      );
+    }
+    return (false, 'تعذر تحديث بيانات شاشة المودم في هذا الطراز.');
+  }
 }

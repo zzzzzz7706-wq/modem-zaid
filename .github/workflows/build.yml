@@ -138,21 +138,21 @@ jobs:
       - name: Build Ultra-Slim Split-ABI Release APKs
         run: |
           flutter build apk --release --split-per-abi --tree-shake-icons --obfuscate --split-debug-info=/tmp/symbols
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ModemZaid-arm64-v2.2.0.apk
-          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk ModemZaid-arm32-v2.2.0.apk
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ModemZaid-arm64-v2.3.0.apk
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk ModemZaid-arm32-v2.3.0.apk
           ls -lh ModemZaid-arm*.apk
 
       - name: Publish Slim APKs to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.2.0
-          name: "مودم زيد v2.2.0 — دعم موسع لمودمات Olax، ترجمة ذكية للواجهات غير العربية فقط، ولوحة تحكم المطور المحمية"
+          tag_name: v2.3.0
+          name: "مودم زيد v2.3.0 — محاكي ومحرر شاشة المودم الحية (LCD) ودعم كامل لشاشات 5.8GHz في StarSpeed MF600"
           body: |
-            إصدار **مودم زيد v2.2.0 (تطوير زيد الريمي)**:
-            - **إصلاح شامل لمودمات Olax والمودمات ذات التحويل المحلي (`olax.wifi` / `m.home` / `homerouter.cpe`)**: منع تصنيفها بالخطأ كـ "شبكة كروت (هوتسبوت)" ودعم أوامر `multi_data=1` وتحويلات الصفحات المحلية بالكامل.
-            - **إصلاح اسم المستخدم `admin` والترجمة الذكية الانتقائية في متصفح المودم المدمج**: إبقاء اسم المستخدم `admin` وحقول الإدخال بدون ترجمة لتجنب رفض تسجيل الدخول، وترجمة المودمات الإنجليزية/الصينية فقط مع ترك المودمات العربية الأصلية بلغتها الطبيعية.
-            - **لوحة تخصيص المودم المحمية للمطور فقط**: حماية إعدادات تخصيص صفحة المودم، وتعديل اسم المشغل (بدل `YT` / `42110`)، والتعريب الرسمي الداخلي (`NVRAM ar`)، وتخصيص التوقيع برمز خاص بالمطور فقط.
+            إصدار **مودم زيد v2.3.0 (تطوير زيد الريمي)**:
+            - **محاكي ومحرر شاشة المودم الحية (`Live LCD Screen Simulator & Editor`)**: عرض شاشة المودم الحية داخل لوحة المطور بكل ما يظهر فيها فعلياً (أبراج التغطية، اسم المشغل، نسبة البطارية، أسطر الشبكة، رمز الشبكة `KEY`، المتصلين، والاستهلاك) مع تعديل مباشر أو إضافة نص بجانب الاسم الحالي أو إضافة سطر ثانٍ على الشاشة.
+            - **دعم كامل لتعديل شاشة المودمات العاملة على نطاق `5.8GHz` (`StarSpeed MF600` و`ZTE`)**: تحديث تلقائي للنطاق المعروض على الشاشة (`m_SSID` / `SSID1`) لضمان ظهور التعديل فوراً على شاشة المودم.
+            - **يتضمن كافة مزايا `v2.2.0`**: لوحة المطور المحمية، تعديل اسم المشغل (بدل `YT`)، حماية اسم الدخول `admin` والترجمة الذكية للمودمات غير العربية فقط، وإصلاح مودمات `Olax`.
           files: |
-            ModemZaid-arm64-v2.2.0.apk
-            ModemZaid-arm32-v2.2.0.apk
+            ModemZaid-arm64-v2.3.0.apk
+            ModemZaid-arm32-v2.3.0.apk
           make_latest: true

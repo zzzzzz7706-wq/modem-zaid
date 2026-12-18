@@ -1273,6 +1273,12 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
     final opTextCtrl = TextEditingController(text: c.customOperatorName);
     final sigTextCtrl = TextEditingController(text: c.developerSignature);
     final lcdTextCtrl = TextEditingController(text: s.ssid);
+    final initialLine2 =
+        (s.ssid5g.isNotEmpty && s.ssid5g != s.ssid) ? s.ssid5g : '';
+    final lcdLine2Ctrl = TextEditingController(text: initialLine2);
+    final lcdPassCtrl = TextEditingController(text: s.wifiPassword);
+    bool showExtraLines = initialLine2.isNotEmpty;
+    bool showScreenPass = false;
     Map<String, bool>? openPorts;
     bool scanningPorts = false;
     String actionFeedback = '';
@@ -1299,21 +1305,34 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
               });
             }
 
+            final liveOperator = opTextCtrl.text.trim().isNotEmpty
+                ? opTextCtrl.text.trim()
+                : (s.operatorName.trim().isNotEmpty
+                    ? s.operatorName.trim()
+                    : '4G LTE');
+            final previewLine1 = lcdTextCtrl.text.trim().isNotEmpty
+                ? lcdTextCtrl.text.trim()
+                : (s.ssid.isNotEmpty ? s.ssid : c.identity.modelName);
+            final previewLine2 = lcdLine2Ctrl.text.trim();
+            final previewKey = lcdPassCtrl.text.trim().isNotEmpty
+                ? lcdPassCtrl.text.trim()
+                : s.wifiPassword;
+
             return DraggableScrollableSheet(
               expand: false,
-              initialChildSize: 0.85,
-              maxChildSize: 0.94,
+              initialChildSize: 0.88,
+              maxChildSize: 0.95,
               builder: (ctx, scrollCtrl) {
                 return ListView(
                   controller: scrollCtrl,
-                  padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
+                  padding: const EdgeInsets.fromLTRB(18, 16, 18, 28),
                   children: [
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Expanded(
                           child: Text(
-                            'لوحة تحكم المطور وتخصيص المودم',
+                            'لوحة تحكم المطور وشاشة المودم',
                             style: TextStyle(
                               fontSize: 16.5,
                               fontWeight: FontWeight.w800,
@@ -1347,9 +1366,475 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
                     ),
                     const Divider(),
 
-                    // 1. Custom Operator Name Override (Replace YT / 42110 with Developer Name)
+                    // 1. LIVE INTERACTIVE MODEM LCD SCREEN SIMULATOR & MULTI-LINE EDITOR
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          '1. شاشة المودم الحية (ما يظهر فيها وتعديله)',
+                          style: TextStyle(
+                            fontSize: 13.8,
+                            fontWeight: FontWeight.w800,
+                            color: p.textPrimary,
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: p.success.withOpacity(0.15),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            'معاينة حية LCD',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              color: p.success,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+
+                    // Physical Modem Bezel + Glowing Color TFT LCD Screen
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF090D16),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                          color: const Color(0xFF334155),
+                          width: 2.2,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: p.accentPrimary.withOpacity(0.22),
+                            blurRadius: 16,
+                            spreadRadius: 1,
+                          ),
+                        ],
+                      ),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 12),
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(
+                            colors: [Color(0xFF0B192C), Color(0xFF07101D)],
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                          ),
+                          borderRadius: BorderRadius.circular(13),
+                          border: Border.all(
+                            color: const Color(0xFF38BDF8).withOpacity(0.35),
+                          ),
+                        ),
+                        child: Directionality(
+                          textDirection: TextDirection.ltr,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              // Top LCD Status Bar: Signal + 4G + Operator + Battery
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Icon(
+                                        Icons.signal_cellular_alt_rounded,
+                                        size: 16,
+                                        color: s.signalBars >= 3
+                                            ? const Color(0xFF4ADE80)
+                                            : const Color(0xFFFACC15),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        s.networkType.isNotEmpty
+                                            ? s.networkType
+                                            : '4G',
+                                        style: const TextStyle(
+                                          color: Color(0xFF38BDF8),
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 7, vertical: 1.5),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFF1E293B),
+                                          borderRadius:
+                                              BorderRadius.circular(6),
+                                        ),
+                                        child: Text(
+                                          liveOperator,
+                                          style: const TextStyle(
+                                            color: Color(0xFFE2E8F0),
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  Row(
+                                    children: [
+                                      if (s.hasBattery) ...[
+                                        Text(
+                                          '${s.batteryPercent}%',
+                                          style: const TextStyle(
+                                            color: Color(0xFF4ADE80),
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 3),
+                                        Icon(
+                                          s.isCharging
+                                              ? Icons
+                                                  .battery_charging_full_rounded
+                                              : Icons.battery_std_rounded,
+                                          size: 16,
+                                          color: const Color(0xFF4ADE80),
+                                        ),
+                                      ] else
+                                        const Icon(
+                                          Icons.power_rounded,
+                                          size: 15,
+                                          color: Color(0xFF38BDF8),
+                                        ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                              const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 7),
+                                child: Divider(
+                                    height: 1, color: Color(0xFF1E3A5F)),
+                              ),
+                              // LCD Line 1: Main Screen Text / SSID
+                              Row(
+                                children: [
+                                  const Icon(Icons.wifi_rounded,
+                                      size: 16, color: Color(0xFF38BDF8)),
+                                  const SizedBox(width: 7),
+                                  Expanded(
+                                    child: Text(
+                                      previewLine1,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 14.5,
+                                        fontWeight: FontWeight.w800,
+                                        letterSpacing: 0.3,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              // LCD Line 2 (Optional Secondary Band / Custom Line)
+                              if (previewLine2.isNotEmpty) ...[
+                                const SizedBox(height: 5),
+                                Row(
+                                  children: [
+                                    const Icon(Icons.auto_awesome_rounded,
+                                        size: 15, color: Color(0xFFC084FC)),
+                                    const SizedBox(width: 7),
+                                    Expanded(
+                                      child: Text(
+                                        previewLine2,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          color: Color(0xFFE9D5FF),
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                              // LCD Key / Password Line
+                              if (previewKey.isNotEmpty) ...[
+                                const SizedBox(height: 5),
+                                Row(
+                                  children: [
+                                    const Icon(Icons.vpn_key_rounded,
+                                        size: 14, color: Color(0xFFFBBF24)),
+                                    const SizedBox(width: 7),
+                                    Expanded(
+                                      child: Text(
+                                        'KEY: ${showScreenPass ? previewKey : previewKey}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          color: Color(0xFFFDE68A),
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                              const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 7),
+                                child: Divider(
+                                    height: 1, color: Color(0xFF1E3A5F)),
+                              ),
+                              // Bottom LCD Info Bar: Connected Users + Data + IP
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    'Users: ${s.connectedCount}',
+                                    style: const TextStyle(
+                                      color: Color(0xFF94A3B8),
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  Text(
+                                    ModemStatus.formatBytesCompact(
+                                        s.totalBytes),
+                                    style: const TextStyle(
+                                      color: Color(0xFF38BDF8),
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  Text(
+                                    c.identity.gatewayIp,
+                                    style: const TextStyle(
+                                      color: Color(0xFF94A3B8),
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+
+                    // Quick Presets: Append to existing OR replace (Arabic & English)
+                    Wrap(
+                      spacing: 7,
+                      runSpacing: 6,
+                      children: [
+                        ActionChip(
+                          backgroundColor: p.accentPrimary.withOpacity(0.16),
+                          side: BorderSide(color: p.accentPrimary),
+                          label: Text(
+                            '+ إضافة اسمي بجانب الحالي',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: p.accentPrimary,
+                            ),
+                          ),
+                          onPressed: () {
+                            final base = s.ssid.isNotEmpty
+                                ? s.ssid.split(' - ').first.trim()
+                                : '4G';
+                            setSheet(
+                                () => lcdTextCtrl.text = '$base - Zaid 4G');
+                          },
+                        ),
+                        ActionChip(
+                          backgroundColor: p.bgElevated,
+                          side: BorderSide(color: p.borderSubtle),
+                          label: Text(
+                            'Zaid Al-Raimi 4G',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: p.accentSecondary,
+                            ),
+                          ),
+                          onPressed: () => setSheet(
+                              () => lcdTextCtrl.text = 'Zaid Al-Raimi 4G'),
+                        ),
+                        ActionChip(
+                          backgroundColor: p.bgElevated,
+                          side: BorderSide(color: p.borderSubtle),
+                          label: Text(
+                            'Dev Zaid Al-Raimi',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: p.accentSecondary,
+                            ),
+                          ),
+                          onPressed: () => setSheet(
+                              () => lcdTextCtrl.text = 'Dev Zaid Al-Raimi'),
+                        ),
+                        ActionChip(
+                          backgroundColor: p.bgElevated,
+                          side: BorderSide(color: p.borderSubtle),
+                          label: Text(
+                            c.developerSignature,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: p.accentSecondary,
+                            ),
+                          ),
+                          onPressed: () => setSheet(
+                              () => lcdTextCtrl.text = c.developerSignature),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: lcdTextCtrl,
+                      onChanged: (_) => setSheet(() {}),
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                      decoration: InputDecoration(
+                        labelText: 'السطر الرئيسي الظاهر على شاشة المودم',
+                        hintText: 'عدل الاسم أو أضف أي نص ليظهر على الشاشة',
+                        filled: true,
+                        fillColor: p.bgElevated,
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 11),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton.icon(
+                        onPressed: () =>
+                            setSheet(() => showExtraLines = !showExtraLines),
+                        icon: Icon(
+                          showExtraLines
+                              ? Icons.expand_less_rounded
+                              : Icons.add_circle_outline_rounded,
+                          size: 18,
+                          color: p.accentSecondary,
+                        ),
+                        label: Text(
+                          showExtraLines
+                              ? 'إخفاء السطر الإضافي والرمز'
+                              : 'إضافة سطر ثانٍ على الشاشة أو تعديل الرمز الظاهر (KEY)',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: p.accentSecondary,
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (showExtraLines) ...[
+                      TextField(
+                        controller: lcdLine2Ctrl,
+                        onChanged: (_) => setSheet(() {}),
+                        style: TextStyle(
+                          color: p.textPrimary,
+                          fontWeight: FontWeight.w700,
+                        ),
+                        decoration: InputDecoration(
+                          labelText:
+                              'السطر الثاني الإضافي على الشاشة (للمودمات ثنائية البث 2.4G/5.8G)',
+                          hintText: 'مثال: Zaid-5G أو اتركه فارغاً',
+                          filled: true,
+                          fillColor: p.bgElevated,
+                          contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 10),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: lcdPassCtrl,
+                        onChanged: (_) => setSheet(() {}),
+                        textDirection: TextDirection.ltr,
+                        style: TextStyle(
+                          color: p.textPrimary,
+                          fontWeight: FontWeight.w700,
+                        ),
+                        decoration: InputDecoration(
+                          labelText:
+                              'سطر رمز الشبكة الظاهر على الشاشة (KEY — 8 أحرف فأكثر)',
+                          filled: true,
+                          fillColor: p.bgElevated,
+                          suffixIcon: IconButton(
+                            onPressed: () => setSheet(
+                                () => showScreenPass = !showScreenPass),
+                            icon: Icon(
+                              Icons.vpn_key_outlined,
+                              size: 18,
+                              color: p.accentSecondary,
+                            ),
+                          ),
+                          contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 10),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: p.success,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 12.5),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(13),
+                        ),
+                      ),
+                      onPressed: c.isBusyAction
+                          ? null
+                          : () async {
+                              final txt = lcdTextCtrl.text.trim();
+                              if (txt.isEmpty) return;
+                              final res =
+                                  await c.applyModemScreenCustomization(
+                                primaryText: txt,
+                                secondaryText: showExtraLines
+                                    ? lcdLine2Ctrl.text.trim()
+                                    : null,
+                                passwordText: showExtraLines
+                                    ? lcdPassCtrl.text.trim()
+                                    : null,
+                              );
+                              if (mounted) setState(() {});
+                              if (ctx.mounted) {
+                                setSheet(() => actionFeedback = res.$2);
+                              }
+                            },
+                      icon: const Icon(Icons.display_settings_rounded, size: 19),
+                      label: const Text(
+                        'تطبيق وحفظ النص على شاشة المودم الآن',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+
+                    // 2. Custom Operator Name Override (Replace YT / 42110 with Developer Name)
                     Text(
-                      '1. تعديل اسم المشغل (بدل YT / 42110 في التطبيق وصفحة المودم)',
+                      '2. تعديل اسم المشغل (بدل YT / 42110 في الشاشة والصفحة)',
                       style: TextStyle(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w700,
@@ -1393,13 +1878,14 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
                         Expanded(
                           child: TextField(
                             controller: opTextCtrl,
+                            onChanged: (_) => setSheet(() {}),
                             style: TextStyle(
                               color: p.textPrimary,
                               fontWeight: FontWeight.w700,
                             ),
                             decoration: InputDecoration(
                               hintText:
-                                  'اكتب اسم المشغل المخصص (اتركه فارغاً لاسم المشغل الأصلي)',
+                                  'اكتب اسم المشغل المخصص (اتركه فارغاً للأصلي)',
                               filled: true,
                               fillColor: p.bgElevated,
                               contentPadding: const EdgeInsets.symmetric(
@@ -1441,9 +1927,9 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
                     ),
                     const SizedBox(height: 18),
 
-                    // 2. Developer Signature & Smart Modem Page Arabization / Customization
+                    // 3. Developer Signature & Smart Modem Page Arabization / Customization
                     Text(
-                      '2. تخصيص توقيع المطور وتعريب صفحة المودم',
+                      '3. تخصيص توقيع المطور وتعريب صفحة المودم',
                       style: TextStyle(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w700,
@@ -1507,7 +1993,7 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
                     const SizedBox(height: 10),
                     ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: p.success,
+                        backgroundColor: p.accentPrimary,
                         foregroundColor: Colors.white,
                         padding: const EdgeInsets.symmetric(vertical: 13),
                         shape: RoundedRectangleBorder(
@@ -1580,102 +2066,6 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
                       ),
                     ],
                     const SizedBox(height: 18),
-
-                    // 3. Custom Text / Signature on Modem LCD Screen (via Display Name / SSID)
-                    if (s.capabilities.hasWifiEdit) ...[
-                      Text(
-                        '3. كتابة اسم أو توقيع يظهر على شاشة المودم الخارجية (LCD)',
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                          color: p.textPrimary,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Wrap(
-                        spacing: 8,
-                        children: [
-                          c.developerSignature,
-                          'زيد الريمي 4G',
-                          'Zaid Al-Raimi 4G',
-                        ]
-                            .toSet()
-                            .map(
-                              (preset) => ActionChip(
-                                backgroundColor: p.bgElevated,
-                                side: BorderSide(color: p.borderSubtle),
-                                label: Text(
-                                  preset,
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: p.accentSecondary,
-                                  ),
-                                ),
-                                onPressed: () => setSheet(
-                                  () => lcdTextCtrl.text = preset,
-                                ),
-                              ),
-                            )
-                            .toList(),
-                      ),
-                      const SizedBox(height: 6),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: lcdTextCtrl,
-                              style: TextStyle(
-                                  color: p.textPrimary,
-                                  fontWeight: FontWeight.w700),
-                              decoration: InputDecoration(
-                                hintText: 'مثال: تطوير زيد الريمي',
-                                filled: true,
-                                fillColor: p.bgElevated,
-                                contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 12, vertical: 10),
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          ElevatedButton(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: p.success,
-                              foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 14, vertical: 12),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                            ),
-                            onPressed: c.isBusyAction
-                                ? null
-                                : () async {
-                                    final txt = lcdTextCtrl.text.trim();
-                                    if (txt.isEmpty) return;
-                                    final ok = await c.saveWifiSettings(
-                                      ssid: txt,
-                                      password: s.wifiPassword,
-                                      hideSsid: s.isHiddenSsid,
-                                      maxClients: s.maxClients,
-                                    );
-                                    if (ctx.mounted) {
-                                      setSheet(() {
-                                        actionFeedback = ok
-                                            ? 'تم تحديث النص على شاشة المودم بنجاح ($txt).'
-                                            : 'تعذر إرسال النص إلى المودم.';
-                                      });
-                                    }
-                                  },
-                            child: const Text('تطبيق'),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 18),
-                    ],
 
                     // 4. Live System Ports Status (ADB / Telnet / SSH / FTP) & Firmware Update
                     Text(

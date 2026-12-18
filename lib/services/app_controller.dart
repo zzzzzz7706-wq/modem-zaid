@@ -869,6 +869,66 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  /// Scans key system/developer TCP ports on the connected modem IP in parallel
+  /// (`5555 ADB`, `23 Telnet`, `22 SSH`, `21 FTP`, `8080 Alt-Web`).
+  Future<Map<String, bool>> scanModemSystemPorts() async {
+    final ip = _identity.gatewayIp;
+    if (ip.isEmpty) return const {};
+    const ports = <(String label, int port)>[
+      ('ADB (5555)', 5555),
+      ('Telnet (23)', 23),
+      ('SSH (22)', 22),
+      ('FTP (21)', 21),
+      ('Web (8080)', 8080),
+    ];
+    final results = <String, bool>{};
+    await Future.wait(
+      ports.map((entry) async {
+        try {
+          final s = await ModemDetector.connectLanSocket(
+            ip,
+            entry.$2,
+            localIp: _identity.localClientIp,
+            timeout: const Duration(milliseconds: 950),
+          );
+          s.destroy();
+          results[entry.$1] = true;
+        } catch (_) {
+          results[entry.$1] = false;
+        }
+      }),
+    );
+    return results;
+  }
+
+  Future<(bool, String)> unlockDeveloperPorts() async {
+    if (_adapter == null) return (false, 'لا يوجد اتصال نشط بالمودم.');
+    _isBusyAction = true;
+    notifyListeners();
+    try {
+      final res = await _adapter!.unlockDeveloperMode();
+      if (res.$1) {
+        _addAlert(res.$2);
+      }
+      return res;
+    } finally {
+      _isBusyAction = false;
+      notifyListeners();
+    }
+  }
+
+  Future<(bool, String)> checkModemFirmwareUpdate() async {
+    if (_adapter == null) return (false, 'لا يوجد اتصال نشط بالمودم.');
+    _isBusyAction = true;
+    notifyListeners();
+    try {
+      return await _adapter!.checkFirmwareUpdate();
+    } finally {
+      _isBusyAction = false;
+      notifyListeners();
+    }
+  }
+
   @override
   void dispose() {
     _wifiWatchTimer?.cancel();

@@ -33,9 +33,11 @@ class UniversalTranslatorAdapter extends ModemAdapter {
   String _authHeader = '';
   String _tclToken = '';
   String _qcmapToken = '';
+  String _tpToken = '';
   String _ubusSid = '';
   bool _isJrdWebApi = false;
   bool _isQcmap = false;
+  bool _isTpLinkMifi = false;
   bool _isUbus = false;
 
   UniversalTranslatorAdapter({
@@ -60,12 +62,48 @@ class UniversalTranslatorAdapter extends ModemAdapter {
   @override
   String get protocolName {
     if (_isJrdWebApi) return 'Alcatel / TCL / Speed 4G JSON-RPC';
+    if (_isTpLinkMifi) return 'TP-Link MiFi JSON API';
     if (_isQcmap) return 'Qualcomm QCMAP 4G CGI';
     if (_isUbus) return 'OpenWrt / LuCI ubus';
     if (profile != null && profile!.detectedProtocol.isNotEmpty) {
       return profile!.detectedProtocol;
     }
     return 'المترجم الذكي التكيّفي للمودمات';
+  }
+
+  Future<Map<String, dynamic>?> _tpLinkCall(
+    String module,
+    int action, {
+    String path = '/cgi-bin/qcmap_web_cgi',
+    Map<String, dynamic> extra = const {},
+  }) async {
+    try {
+      final r = await _client
+          .post(
+            Uri.parse('$_baseUrl$path'),
+            headers: {
+              ..._headers,
+              'Content-Type': 'application/json; charset=UTF-8',
+            },
+            body: jsonEncode({
+              if (_tpToken.isNotEmpty) 'token': _tpToken,
+              'module': module,
+              'action': action,
+              ...extra,
+            }),
+          )
+          .timeout(const Duration(seconds: 4));
+      final sc = r.headers['set-cookie'];
+      if (sc != null && sc.isNotEmpty) _cookie = sc.split(';').first;
+      final body = utf8.decode(r.bodyBytes, allowMalformed: true).trim();
+      final idx = body.indexOf('{');
+      final end = body.lastIndexOf('}');
+      if (idx != -1 && end > idx) {
+        final dec = jsonDecode(body.substring(idx, end + 1));
+        if (dec is Map<String, dynamic>) return dec;
+      }
+    } catch (_) {}
+    return null;
   }
 
   Map<String, String> get _headers => {
@@ -274,11 +312,66 @@ class UniversalTranslatorAdapter extends ModemAdapter {
     _password = password;
     _isJrdWebApi = false;
     _isQcmap = false;
+    _isTpLinkMifi = false;
     _isUbus = false;
     _qcmapToken = '';
+    _tpToken = '';
     _ubusSid = '';
 
     try {
+      // 0a. Check TP-Link MiFi JSON API (M7000 / M7200 / M7350 / M7450 / M7650)
+      try {
+        for (final authPath in ['/cgi-bin/auth_cgi', '/cgi-bin/qcmap_auth']) {
+          final nonceMap = await _tpLinkCall('authenticator', 0, path: authPath);
+          final nonce = (nonceMap?['nonce'] ?? '').toString().trim();
+          if (nonce.isNotEmpty) {
+            final digest = _md5Hex('$_password:$nonce');
+            final authMap = await _tpLinkCall(
+              'authenticator',
+              1,
+              path: authPath,
+              extra: {'digest': digest},
+            );
+            final resCode = (authMap?['result'] ?? '').toString();
+            final tok = (authMap?['token'] ?? '').toString();
+            if (resCode == '0' || tok.isNotEmpty) {
+              _isTpLinkMifi = true;
+              _tpToken = tok;
+              return const LoginOutcome(success: true);
+            }
+            return const LoginOutcome(
+              success: false,
+              wrongCredentials: true,
+              message: 'كلمة المرور غير صحيحة.',
+            );
+          }
+        }
+      } catch (_) {}
+
+      // 0b. Check Tenda 4G Routers (4G03 / 4G06 / 4G07 / 4G09 — /login/Auth)
+      try {
+        for (final enc in [
+          base64Encode(utf8.encode(_password)),
+          _md5Hex(_password),
+        ]) {
+          final tRes = await _client
+              .post(
+                Uri.parse('$_baseUrl/login/Auth'),
+                headers: _headers,
+                body: {'username': _username, 'password': enc},
+              )
+              .timeout(const Duration(milliseconds: 2200));
+          final scT = tRes.headers['set-cookie'] ?? '';
+          final locT = (tRes.headers['location'] ?? '').toLowerCase();
+          if (scT.contains('ecos_pw') &&
+              !scT.contains('ecos_pw=;') &&
+              !locT.contains('login')) {
+            _cookie = scT.split(';').first;
+            return const LoginOutcome(success: true);
+          }
+        }
+      } catch (_) {}
+
       // 0. Check Inseego / Novatel Jetpack MiFi (/login gSecureToken + /srv/status)
       try {
         final jpLogin = await _client
@@ -1216,8 +1309,129 @@ class UniversalTranslatorAdapter extends ModemAdapter {
     );
   }
 
+  Future<ModemStatus> _fetchTpLinkMifiStatus() async {
+    final batch = await Future.wait([
+      _tpLinkCall('status', 0),
+      _tpLinkCall('wlan', 0),
+      _tpLinkCall('connectedDevices', 0),
+    ]);
+    final st = batch[0] ?? {};
+    final wlan = batch[1] ?? (st['wlan'] is Map ? Map<String, dynamic>.from(st['wlan'] as Map) : <String, dynamic>{});
+    final devRes = batch[2] ?? {};
+
+    if (st.isEmpty && wlan.isEmpty) {
+      throw SocketException('انقطع الاتصال بالمودم ($gatewayIp)');
+    }
+
+    final bat = st['battery'] is Map
+        ? Map<String, dynamic>.from(st['battery'] as Map)
+        : <String, dynamic>{};
+    final wan = st['wan'] is Map
+        ? Map<String, dynamic>.from(st['wan'] as Map)
+        : <String, dynamic>{};
+    final devInfo = st['deviceInfo'] is Map
+        ? Map<String, dynamic>.from(st['deviceInfo'] as Map)
+        : <String, dynamic>{};
+
+    final batVol = int.tryParse((bat['voltage'] ?? bat['percent'] ?? '-1').toString()) ?? -1;
+    final hasBat = batVol >= 0;
+    final charging = (bat['charging'] ?? '').toString() == 'true' ||
+        (bat['charging'] ?? '').toString() == '1';
+
+    final rxTxTotal = int.tryParse((wan['totalStatistics'] ?? '0').toString()) ?? 0;
+    final rxRate = int.tryParse((wan['rxRate'] ?? '0').toString()) ?? 0;
+    final txRate = int.tryParse((wan['txRate'] ?? '0').toString()) ?? 0;
+    final sigBars = int.tryParse((wan['signalStrength'] ?? '-1').toString()) ?? -1;
+    final hasSig = sigBars >= 0;
+    final netCode = (wan['networkType'] ?? '').toString();
+    final netType = netCode == '3' || netCode.toLowerCase().contains('lte')
+        ? '4G'
+        : (netCode.isNotEmpty ? '3G' : '');
+    final wanIp = (wan['ipv4'] ?? '').toString();
+    final wanConn = (wan['connectStatus'] ?? '').toString() == '4' ||
+        (wanIp.isNotEmpty && wanIp != '0.0.0.0');
+
+    final ssid = (wlan['ssid'] ?? '').toString();
+    final wifiKey = (wlan['key'] ?? '').toString();
+    final hidden = (wlan['ssidBroadcast'] ?? '1').toString() == '0';
+    final maxSta = int.tryParse((wlan['maxSta'] ?? '0').toString()) ?? 0;
+
+    final devices = <ConnectedDevice>[];
+    final rawList = devRes['connectedList'];
+    if (rawList is List) {
+      for (var i = 0; i < rawList.length; i++) {
+        final item = rawList[i];
+        if (item is Map) {
+          final ip = (item['ip'] ?? '').toString();
+          final mac = (item['mac'] ?? '').toString().toUpperCase();
+          final name = (item['name'] ?? 'جهاز ${i + 1}').toString();
+          devices.add(
+            ConnectedDevice(
+              index: i,
+              name: name,
+              ipAddress: ip,
+              macAddress: mac,
+              isCurrentDevice: ip.isNotEmpty && ip == localClientIp,
+            ),
+          );
+        }
+      }
+    }
+
+    return ModemStatus(
+      hasBattery: hasBat,
+      batteryPercent: hasBat ? batVol.clamp(0, 100) : 0,
+      isCharging: charging,
+      rxBytes: rxTxTotal,
+      txBytes: 0,
+      totalBytes: rxTxTotal,
+      rxRateBps: rxRate,
+      txRateBps: txRate,
+      networkType: netType,
+      operatorName: (wan['operatorName'] ?? '').toString(),
+      signalBars: hasSig ? sigBars.clamp(0, 5) : 0,
+      signalPercent: hasSig ? (sigBars.clamp(0, 5) * 20) : 0,
+      wanConnected: wanConn,
+      wanIp: wanIp.isEmpty ? '-' : wanIp,
+      lanIp: gatewayIp,
+      deviceModel: (devInfo['productName'] ?? detectedTitle).toString(),
+      imei: (devInfo['imei'] ?? '-').toString(),
+      macAddress: (devInfo['mac'] ?? '-').toString(),
+      softwareVersion: (devInfo['firmwareVer'] ?? '-').toString(),
+      hardwareVersion: (devInfo['hardwareVer'] ?? '-').toString(),
+      ssid: ssid,
+      wifiPassword: wifiKey,
+      isHiddenSsid: hidden,
+      maxClients: maxSta >= 2 ? maxSta : 10,
+      connectedDevicesCount: devices.isNotEmpty
+          ? devices.length
+          : (int.tryParse((st['connectedNum'] ?? '0').toString()) ?? 0),
+      adminUsername: _username,
+      adminPassword: _password,
+      devices: devices,
+      capabilities: ModemCapabilities(
+        hasBattery: hasBat,
+        hasDataUsage: wan.containsKey('totalStatistics') || rxTxTotal > 0,
+        hasUptime: false,
+        hasSignalMetrics: hasSig,
+        hasConnectedDevices: devices.isNotEmpty || st.containsKey('connectedNum'),
+        hasCellularSwitch: true,
+        hasWifiEdit: ssid.isNotEmpty,
+        hasMaxClients: maxSta >= 2,
+        hasHideSsid: wlan.containsKey('ssidBroadcast'),
+        hasReboot: true,
+        hasPowerOff: hasBat,
+        hasSms: true,
+        hasSmsSend: true,
+      ),
+    );
+  }
+
   @override
   Future<ModemStatus> fetchStatus({bool forceFullRefresh = false}) async {
+    if (_isTpLinkMifi) {
+      return _fetchTpLinkMifiStatus();
+    }
     if (_isJrdWebApi) {
       return _fetchJrdStatus();
     }
@@ -1578,6 +1792,21 @@ class UniversalTranslatorAdapter extends ModemAdapter {
     required bool hideSsid,
     required int maxClients,
   }) async {
+    if (_isTpLinkMifi) {
+      final res = await _tpLinkCall(
+        'wlan',
+        1,
+        extra: {
+          'ssid': ssid,
+          if (password.isNotEmpty) 'key': password,
+          'ssidBroadcast': hideSsid ? 0 : 1,
+          'maxSta': maxClients,
+        },
+      );
+      if (res != null && (res['result'] == 0 || res['result'] == '0')) {
+        return true;
+      }
+    }
     if (_isJrdWebApi) {
       final res = await _jrdCall('SetWlanSettings', {
         'WlanAPMode': 0,
@@ -1599,6 +1828,7 @@ class UniversalTranslatorAdapter extends ModemAdapter {
     final wifiPaths = <String>{
       ...(activeProf?.wifiEndpoints ?? const []),
       '/goform/setWifi',
+      '/boafrm/formWlanSetup',
       '/api/wifi',
       '/cgi-bin/wireless',
     };
@@ -1613,12 +1843,27 @@ class UniversalTranslatorAdapter extends ModemAdapter {
                 'SSID': ssid,
                 'password': password,
                 'key': password,
+                'wpaValue': password,
                 'hide': hideSsid ? '1' : '0',
+                'hiddenSSID': hideSsid ? '1' : '0',
               },
             )
             .timeout(const Duration(seconds: 4));
-        if (r.statusCode == 200) return true;
+        if (r.statusCode == 200 || r.statusCode == 302) return true;
       } catch (_) {}
+    }
+    return false;
+  }
+
+  @override
+  Future<bool> toggleMobileData(bool enable) async {
+    if (_isTpLinkMifi) {
+      final res = await _tpLinkCall('wan', enable ? 3 : 2);
+      return res != null && (res['result'] == 0 || res['result'] == '0');
+    }
+    if (_isJrdWebApi) {
+      final res = await _jrdCall(enable ? 'Connect' : 'Disconnect');
+      return res != null && res['error'] == null;
     }
     return false;
   }
@@ -1733,6 +1978,10 @@ class UniversalTranslatorAdapter extends ModemAdapter {
 
   @override
   Future<bool> rebootModem() async {
+    if (_isTpLinkMifi) {
+      final res = await _tpLinkCall('reboot', 0);
+      if (res != null) return true;
+    }
     if (_isJrdWebApi) {
       final res = await _jrdCall('SetDeviceReboot');
       if (res != null && res['error'] == null) return true;
@@ -1750,6 +1999,7 @@ class UniversalTranslatorAdapter extends ModemAdapter {
       ...(activeProf?.rebootEndpoints ?? const []),
       '/goform/reboot',
       '/goform/SysToolReboot',
+      '/boafrm/formRebootCheck',
       '/cgi-bin/reboot',
       '/api/reboot',
       '/reboot.cgi',
@@ -1767,6 +2017,10 @@ class UniversalTranslatorAdapter extends ModemAdapter {
 
   @override
   Future<bool> powerOffModem() async {
+    if (_isTpLinkMifi) {
+      final res = await _tpLinkCall('reboot', 1);
+      return res != null;
+    }
     if (_isJrdWebApi) {
       final res = await _jrdCall('SetDevicePowerOff');
       if (res != null && res['error'] == null) return true;
@@ -1776,6 +2030,27 @@ class UniversalTranslatorAdapter extends ModemAdapter {
 
   @override
   Future<List<SmsMessage>> fetchSmsInbox() async {
+    if (_isTpLinkMifi) {
+      final res = await _tpLinkCall(
+        'message',
+        2,
+        extra: {'pageNumber': 1, 'amountPerPage': 20, 'box': 0},
+      );
+      final list = res?['messageList'];
+      if (list is List) {
+        return [
+          for (var i = 0; i < list.length; i++)
+            if (list[i] is Map)
+              SmsMessage(
+                id: (list[i]['index'] ?? '$i').toString(),
+                sender: (list[i]['from'] ?? 'غير معروف').toString(),
+                content: (list[i]['content'] ?? '').toString(),
+                timestamp: (list[i]['receivedTime'] ?? '').toString(),
+                isUnread: (list[i]['unread'] ?? false) == true,
+              ),
+        ];
+      }
+    }
     if (_isJrdWebApi) {
       final res = await _jrdCall('GetSMSListByContactNum', {
         'Page': 1,
@@ -1797,5 +2072,47 @@ class UniversalTranslatorAdapter extends ModemAdapter {
       }
     }
     return [];
+  }
+
+  @override
+  Future<bool> sendSms({
+    required String phoneNumber,
+    required String message,
+  }) async {
+    if (_isTpLinkMifi) {
+      final res = await _tpLinkCall(
+        'message',
+        3,
+        extra: {
+          'sendMessage': {
+            'to': phoneNumber,
+            'textContent': message,
+          },
+        },
+      );
+      return res != null && (res['result'] == 0 || res['result'] == '0');
+    }
+    if (_isJrdWebApi) {
+      final res = await _jrdCall('SendSMS', {
+        'SMSId': -1,
+        'SMSContent': message,
+        'PhoneNumber': [phoneNumber],
+      });
+      return res != null && res['error'] == null;
+    }
+    return false;
+  }
+
+  @override
+  Future<bool> deleteSms(String id) async {
+    if (_isJrdWebApi) {
+      final intId = int.tryParse(id) ?? 0;
+      final res = await _jrdCall('DeleteSMS', {
+        'DelFlag': 2,
+        'SMSArray': [intId],
+      });
+      return res != null && res['error'] == null;
+    }
+    return false;
   }
 }

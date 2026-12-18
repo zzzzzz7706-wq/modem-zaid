@@ -748,6 +748,12 @@ class ModemDetector {
       _rawHttp(ip, '/cgi-bin/http.cgi', localIp, timeout: fastProbeTimeout),     // [7] Tozed / ZLT / StarSpeed HTTP CGI
       _rawHttp(ip, '/cgi-bin/lua.cgi', localIp, timeout: fastProbeTimeout),      // [8] Tozed / ZLT / StarSpeed Lua CGI
       _rawHttp(ip, '/cgi-bin/mycgi.cgi', localIp, timeout: fastProbeTimeout),    // [9] ZLT S25a / M90 / SAM CGI variant
+      _rawHttp(
+        ip,
+        '/cgi/xml_action.cgi?method=get&module=duster&file=status1',
+        localIp,
+        timeout: fastProbeTimeout,
+      ),                                                                         // [10] ASR / Vortex / SAM /cgi/xml_action.cgi
     ]);
 
     final page = await pageFuture;
@@ -756,7 +762,9 @@ class ModemDetector {
     final notionProbe = probes[0];
     var hi = probes[1];
     final hiTok = probes[2];
-    final dusterProbe = probes[3];
+    final dusterProbe = probes[3].status == 404 && probes[10].status != 404
+        ? probes[10]
+        : probes[3];
     final zteLd = probes[4];
     var zteSingle = probes[5];
     final reqSingle = probes[6];
@@ -771,21 +779,31 @@ class ModemDetector {
 
     // 1. Marvell UAPXC (PTC Yemen 4G CPE `192.168.0.1`) vs Notion / ASR Duster MiFi
     // (`L818A`, Vortex Gen 1-4 & Power, SAM M50/M50 Pro, Cool 4G, WeGo, Falcon, Jeep, UniFi)
+    // NOTE: Generic Basic-Auth routers (TP-Link, D-Link, Tenda, Boa) also return 401 on
+    // nonexistent `/login.cgi` & `/xml_action.cgi`! Require actual Duster/Highwmg/RGW evidence.
     final www = (notionProbe.headers['www-authenticate'] ?? '').toLowerCase();
     final dusterWww =
         (dusterProbe.headers['www-authenticate'] ?? '').toLowerCase();
     final dusterBody = dusterProbe.body;
-    final isXmlMifiOrCpe = www.contains('digest') ||
-        www.contains('basic') ||
-        dusterWww.contains('digest') ||
-        dusterWww.contains('basic') ||
-        dusterBody.contains('<RGW') ||
+    final hasNotionRealm = www.contains('highwmg') ||
+        www.contains('marvell') ||
+        www.contains('mifi') ||
+        dusterWww.contains('highwmg') ||
+        dusterWww.contains('marvell');
+    final hasXmlDusterEndpoint = dusterBody.contains('<RGW') ||
         dusterBody.contains('<error_cause>') ||
         dusterBody.contains('E7683FTEFTA8HT08HFH09') ||
         html.contains('xml_action.cgi') ||
-        html.contains('g_platformName');
+        html.contains('g_platformName') ||
+        (dusterProbe.status == 401 &&
+            dusterWww.contains('digest') &&
+            notionProbe.status != 404);
+    final isXmlMifiOrCpe = hasNotionRealm ||
+        hasXmlDusterEndpoint ||
+        (www.contains('digest') && dusterProbe.status != 404);
     if (isXmlMifiOrCpe) {
       final isUapxc = html.contains('wifiSetting.js') ||
+          html.contains('PostXml') ||
           dusterBody.contains('<error_cause>');
 
       final upnp = await upnpFuture;

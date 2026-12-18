@@ -286,9 +286,10 @@ class NotionMifiAdapter extends ModemAdapter {
     _useBasicFallback = false;
 
     try {
-      final challengeRes = await _rawRequest(
+      var challengePath = '/login.cgi';
+      var challengeRes = await _rawRequest(
         'GET',
-        '/login.cgi',
+        challengePath,
         headers: const {
           'Expires': '-1',
           'Cache-Control': 'no-store, no-cache, must-revalidate',
@@ -303,6 +304,24 @@ class NotionMifiAdapter extends ModemAdapter {
           message:
               'تعذر الوصول إلى المودم ($gatewayIp). تأكد من اتصال الواي فاي بالمودم.',
         );
+      }
+
+      if (challengeRes.statusCode == 404 ||
+          (challengeRes.headers['www-authenticate'] ?? '').isEmpty) {
+        final altLogin = await _rawRequest('GET', '/cgi/login.cgi');
+        if (altLogin.statusCode != 404 &&
+            (altLogin.headers['www-authenticate'] ?? '').isNotEmpty) {
+          challengePath = '/cgi/login.cgi';
+          challengeRes = altLogin;
+        } else {
+          final xmlChallenge = await _rawRequest(
+            'GET',
+            '$_xmlActionPath?method=get&module=duster&file=status1',
+          );
+          if ((xmlChallenge.headers['www-authenticate'] ?? '').isNotEmpty) {
+            challengeRes = xmlChallenge;
+          }
+        }
       }
 
       final setCookie = challengeRes.headers['set-cookie'];
@@ -326,15 +345,17 @@ class NotionMifiAdapter extends ModemAdapter {
         final digestVariants = [
           (_md5Hex('GET:/cgi/protected.cgi'), 'MIFI', false),
           (_md5Hex('GET:/cgi/xml_action.cgi'), 'marvell', true),
+          (_md5Hex('GET:/xml_action.cgi'), 'MIFI', true),
         ];
 
         for (final (ha2, tempTag, includeNc) in digestVariants) {
           final cnonce = _randomCnonce();
-          final digestRes =
-              _md5Hex('$ha1:$_nonce:00000001:$cnonce:$_qop:$ha2');
+          final digestRes = _qop.isNotEmpty
+              ? _md5Hex('$ha1:$_nonce:00000001:$cnonce:$_qop:$ha2')
+              : _md5Hex('$ha1:$_nonce:$ha2');
 
           _gnCount = 1;
-          final loginPath = '/login.cgi?Action=Digest'
+          final loginPath = '$challengePath?Action=Digest'
               '&username=${Uri.encodeComponent(_username)}'
               '&realm=${Uri.encodeComponent(_realm)}'
               '&nonce=${Uri.encodeComponent(_nonce)}'
@@ -365,18 +386,15 @@ class NotionMifiAdapter extends ModemAdapter {
             }
           }
 
-          // Re-fetch fresh nonce before trying the second HA2 variant
-          if (tempTag == 'MIFI') {
-            final ch2 = await _rawRequest('GET', '/login.cgi');
-            final www2 = ch2.headers['www-authenticate'] ?? '';
-            for (final m
-                in RegExp(r'(\w+)\s*=\s*"?([^",\s]+)"?').allMatches(www2)) {
-              final k = m.group(1)?.toLowerCase();
-              final v = m.group(2) ?? '';
-              if (k == 'realm') _realm = v;
-              if (k == 'nonce') _nonce = v;
-              if (k == 'qop') _qop = v;
-            }
+          final ch2 = await _rawRequest('GET', challengePath);
+          final www2 = ch2.headers['www-authenticate'] ?? '';
+          for (final m
+              in RegExp(r'(\w+)\s*=\s*"?([^",\s]+)"?').allMatches(www2)) {
+            final k = m.group(1)?.toLowerCase();
+            final v = m.group(2) ?? '';
+            if (k == 'realm') _realm = v;
+            if (k == 'nonce') _nonce = v;
+            if (k == 'qop') _qop = v;
           }
         }
 
@@ -387,11 +405,46 @@ class NotionMifiAdapter extends ModemAdapter {
               'اسم المستخدم أو كلمة المرور غير صحيحة (إذا قمت بتغيير كلمة مرور المودم سابقاً فأدخل الكلمة الجديدة).',
         );
       } else {
+        // 1. Try Basic Auth
         _useBasicFallback = true;
         final testXml = await _getXmlUnlocked('status1', allowRelogin: false);
         if (testXml != null) {
           return const LoginOutcome(success: true);
         }
+
+        // 2. Try ASR / Vortex / SAM XML body login (`file=login`)
+        for (final encPass in [
+          _password,
+          base64Encode(utf8.encode(_password)),
+          _md5Hex(_password),
+        ]) {
+          final loginXml = '<?xml version="1.0" encoding="US-ASCII"?> '
+              '<RGW><login><username>${const HtmlEscape().convert(_username)}</username>'
+              '<password>${const HtmlEscape().convert(encPass)}</password></login></RGW>';
+          final xmlRes = await _rawRequest(
+            'POST',
+            '$_xmlActionPath?method=set&module=duster&file=login',
+            headers: {
+              'Content-Type': 'text/xml;charset=UTF-8',
+              if (_cookie.isNotEmpty) 'Cookie': _cookie,
+            },
+            body: loginXml,
+          );
+          final scXml = xmlRes.headers['set-cookie'];
+          if (scXml != null && scXml.isNotEmpty) {
+            _cookie = scXml.split(';').first;
+          }
+          if (xmlRes.statusCode == 200 &&
+              !xmlRes.body.contains('UNAUTHORIZED') &&
+              !xmlRes.body.contains('FAIL')) {
+            final verify =
+                await _getXmlUnlocked('status1', allowRelogin: false);
+            if (verify != null) {
+              return const LoginOutcome(success: true);
+            }
+          }
+        }
+
         return const LoginOutcome(
           success: false,
           wrongCredentials: true,
@@ -1552,5 +1605,36 @@ class NotionMifiAdapter extends ModemAdapter {
       'wan',
       '<wan><cellular><apn_mode>manual</apn_mode><apn>$escApn</apn><username>$escUser</username><password>$escPass</password></cellular></wan>',
     );
+  }
+
+  @override
+  Future<(bool, String)> unlockDeveloperMode() async {
+    final ok = await _postXml(
+      'device_management',
+      '<device_management><adb_enable>1</adb_enable><debug_mode>1</debug_mode></device_management>',
+    );
+    if (ok) {
+      return (
+        true,
+        'تم إرسال تفعيل وضع التصحيح للمودم (ASR / Marvell). افحص المنافذ أدناه للتأكد من استجابة النظام.'
+      );
+    }
+    return (
+      false,
+      'مودمات ASR/Marvell المقفلة تتطلب التفليش عبر الكمبيوتر بكيبل USB لتعديل ملفات الشاشة أو النظام.'
+    );
+  }
+
+  @override
+  Future<(bool, String)> checkFirmwareUpdate() async {
+    final doc = await _getXml('upgrade') ?? await _getXml('fota');
+    if (doc != null) {
+      final newVer = _findText(doc.rootElement, 'new_version');
+      if (newVer.isNotEmpty && newVer != '0') {
+        return (true, 'يتوفر إصدار نظام جديد للمودم ($newVer).');
+      }
+      return (true, 'تم فحص التحديث الهوائي (FOTA): المودم يعمل بأحدث نظام.');
+    }
+    return (false, 'خيار التحديث الهوائي غير مفعل في هذا الطراز (يتم التحديث عبر ملف USB فقط).');
   }
 }

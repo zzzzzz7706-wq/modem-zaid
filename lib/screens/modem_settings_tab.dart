@@ -1052,6 +1052,52 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
         const SizedBox(height: 14),
       ],
 
+      // System, Firmware Update, ADB/Telnet Unlocker & LCD/WebUI Customization Card
+      Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: p.bgCard,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: p.accentPrimary.withOpacity(0.45)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Row(
+                  children: [
+                    _iconBox(Icons.memory_rounded, p.accentPrimary, p),
+                    const SizedBox(width: 10),
+                    Text(
+                      'النظام والتحديث وتخصيص المودم',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: p.textPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+                _editActionPill(
+                  label: 'أدوات النظام',
+                  icon: Icons.build_circle_outlined,
+                  p: p,
+                  onTap: () => _openSystemToolsSheet(context),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'فحص تحديثات النظام، فتح منافذ المطورين (ADB / Telnet)، وتخصيص اسم/توقيع شاشة المودم وصفحة الويب.',
+              style: TextStyle(fontSize: 12, color: p.textSecondary),
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 14),
+
       if (cap.hasReboot) ...[
         _powerCard(
           context: context,
@@ -1078,6 +1124,312 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
           p: p,
         ),
     ];
+  }
+
+  void _openSystemToolsSheet(BuildContext context) {
+    final c = widget.controller;
+    final p = c.palette;
+    final s = c.status;
+    final lcdTextCtrl = TextEditingController(text: s.ssid);
+    Map<String, bool>? openPorts;
+    bool scanningPorts = false;
+    String actionFeedback = '';
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: p.bgCard,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheet) {
+            if (openPorts == null && !scanningPorts) {
+              scanningPorts = true;
+              c.scanModemSystemPorts().then((res) {
+                if (ctx.mounted) {
+                  setSheet(() {
+                    openPorts = res;
+                    scanningPorts = false;
+                  });
+                }
+              });
+            }
+
+            return DraggableScrollableSheet(
+              expand: false,
+              initialChildSize: 0.78,
+              maxChildSize: 0.92,
+              builder: (ctx, scrollCtrl) {
+                return ListView(
+                  controller: scrollCtrl,
+                  padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'أدوات النظام والتطوير والشاشة',
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                            color: p.textPrimary,
+                          ),
+                        ),
+                        IconButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          icon:
+                              Icon(Icons.close_rounded, color: p.textSecondary),
+                        ),
+                      ],
+                    ),
+                    const Divider(),
+                    // 1. Live System Ports Status (ADB / Telnet / SSH / FTP)
+                    Text(
+                      '1. فحص منافذ النظام المفتوحة في المودم (${c.identity.gatewayIp})',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: p.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    if (scanningPorts || openPorts == null)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 10),
+                        child: Center(child: CircularProgressIndicator()),
+                      )
+                    else
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: openPorts!.entries.map((e) {
+                          final isOpen = e.value;
+                          return Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 11, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: (isOpen ? p.success : p.bgElevated)
+                                  .withOpacity(isOpen ? 0.16 : 0.8),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: isOpen ? p.success : p.borderSubtle,
+                              ),
+                            ),
+                            child: Text(
+                              '${e.key}: ${isOpen ? "مفتوح ✓" : "مغلق"}',
+                              textDirection: TextDirection.ltr,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: isOpen ? p.success : p.textSecondary,
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    const SizedBox(height: 14),
+                    // 2. Unlock ADB / Telnet & Check Firmware Update Buttons
+                    Row(
+                      children: [
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: p.accentPrimary,
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            onPressed: c.isBusyAction
+                                ? null
+                                : () async {
+                                    final res = await c.unlockDeveloperPorts();
+                                    final refreshed =
+                                        await c.scanModemSystemPorts();
+                                    if (ctx.mounted) {
+                                      setSheet(() {
+                                        actionFeedback = res.$2;
+                                        openPorts = refreshed;
+                                      });
+                                    }
+                                  },
+                            icon: const Icon(Icons.developer_mode_rounded,
+                                size: 18),
+                            label: const Text(
+                              'فتح ADB / Telnet',
+                              style: TextStyle(
+                                  fontSize: 12.5, fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              side: BorderSide(color: p.accentSecondary),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            onPressed: c.isBusyAction
+                                ? null
+                                : () async {
+                                    final res =
+                                        await c.checkModemFirmwareUpdate();
+                                    if (ctx.mounted) {
+                                      setSheet(() => actionFeedback = res.$2);
+                                    }
+                                  },
+                            icon: Icon(Icons.system_update_alt_rounded,
+                                size: 18, color: p.accentSecondary),
+                            label: Text(
+                              'فحص تحديث النظام',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: p.accentSecondary,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (actionFeedback.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: p.bgElevated,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: p.accentSecondary),
+                        ),
+                        child: Text(
+                          actionFeedback,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: p.textPrimary,
+                          ),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 18),
+                    // 3. Custom Text / Signature on Modem LCD Screen (via Display Name / SSID)
+                    if (s.capabilities.hasWifiEdit) ...[
+                      Text(
+                        '2. كتابة اسم أو توقيع يظهر على شاشة المودم (LCD)',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: p.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'تعرض جميع مودمات الشاشة (LCD) اسم الشبكة الرئيسي مباشرة على شاشة المودم. يمكنك كتابة اسمك أو توقيعك (مثل: تطوير زيد 4G) ليظهر على الشاشة:',
+                        style: TextStyle(fontSize: 11.5, color: p.textSecondary),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: lcdTextCtrl,
+                              style: TextStyle(
+                                  color: p.textPrimary,
+                                  fontWeight: FontWeight.w700),
+                              decoration: InputDecoration(
+                                hintText: 'مثال: Zaid-4G',
+                                filled: true,
+                                fillColor: p.bgElevated,
+                                contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 12, vertical: 10),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: p.success,
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 14, vertical: 12),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            onPressed: c.isBusyAction
+                                ? null
+                                : () async {
+                                    final txt = lcdTextCtrl.text.trim();
+                                    if (txt.isEmpty) return;
+                                    final ok = await c.saveWifiSettings(
+                                      ssid: txt,
+                                      password: s.wifiPassword,
+                                      hideSsid: s.isHiddenSsid,
+                                      maxClients: s.maxClients,
+                                    );
+                                    if (ctx.mounted) {
+                                      setSheet(() {
+                                        actionFeedback = ok
+                                            ? 'تم تحديث النص على شاشة المودم بنجاح ($txt).'
+                                            : 'تعذر إرسال النص إلى المودم.';
+                                      });
+                                    }
+                                  },
+                            child: const Text('تطبيق'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 18),
+                    ],
+                    // 4. Technical Guide for Full Firmware Arabization & WebUI Branding
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: p.bgElevated.withOpacity(0.7),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: p.borderSubtle),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'كيف يتم تعريب النظام أو كتابة "تطوير ..." داخل صفحة المودم بشكل دائم؟',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w800,
+                              color: p.accentSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            '• إذا فتح منفذ ADB (5555) أو Telnet (23) أعلاه: يمكنك الدخول للمودم وتعديل ملفات مجلد الويب (/etc_rw/www أو /app/webroot أو /www) مباشرة وإضافة توقيعك وتعريب القوائم والصور بدون تفليش كامل.\n'
+                            '• إذا كانت المنافذ مغلقة في النظام الرسمي: تكون ملفات النظام محمية للقراءة فقط (SquashFS)، ويلزم تعديل ملف الفلاشة (WebUI/Firmware) وتفليشه بالكمبيوتر عبر كيبل USB حسب المعالج (${c.identity.protocolLabel}).',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              height: 1.5,
+                              color: p.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              },
+            );
+          },
+        );
+      },
+    );
   }
 
   Widget _powerCard({

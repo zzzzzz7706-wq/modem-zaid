@@ -138,22 +138,20 @@ jobs:
       - name: Build Ultra-Slim Split-ABI Release APKs
         run: |
           flutter build apk --release --split-per-abi --tree-shake-icons --obfuscate --split-debug-info=/tmp/symbols
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ModemZaid-arm64-v1.9.0.apk
-          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk ModemZaid-arm32-v1.9.0.apk
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ModemZaid-arm64-v2.0.0.apk
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk ModemZaid-arm32-v2.0.0.apk
           ls -lh ModemZaid-arm*.apk
 
       - name: Publish Slim APKs to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.9.0
-          name: "مودم زيد v1.9.0 — استخراج شامل لكل خيارات المودم (السرعة، البطارية، الترددات، 5GHz، APN، البيانات، والرسائل)"
+          tag_name: v2.0.0
+          name: "مودم زيد v2.0.0 — دعم موسع لمودمات ZLT/TP-Link/Tenda/D-Link/ASR وأدوات النظام والتطوير والشاشة"
           body: |
-            إصدار **مودم زيد v1.9.0 (Modem Zaid)**:
-            - **استخراج تلقائي لكافة أوامر وخيارات المودم (`JS Goform & Capability Auto-Extractor`)**: قراءة تلقائية لملفات سكربتات المودم لاكتشاف كل الأوامر الحقيقية في `StarSpeed MF600` و`Speed 4G` و`ZTE` و`Olax` و`Vortex` و`SAM` و`Huawei`.
-            - **تفعيل إعداد حدود السرعة (`Speed Limit Mbps`) وتثبيت الترددات (`Band Lock B3/...`)**: دعم كامل لتحديد السرعة وقراءة التردد النشط (`B3` وغيرها) وتثبيته يدوياً أو تلقائياً.
-            - **إصلاح قراءة البطارية ودعم الواي فاي المزدوج (`2.4GHz` + `5GHz / 5.8GHz`)**: إظهار البطارية الحقيقية (`battery_pers` و `battery_vol_percent`) والتحكم بشبكتي `2.4GHz` و`5GHz` بشكل منفصل.
-            - **إضافة كافة خيارات التحكم بالمودم**: تشغيل/إيقاف بيانات الإنترنت (`ON/OFF`)، ضبط نقطة الوصول (`APN`)، تصفير عداد إحصائيات البيانات، وإرسال وحذف رسائل `SMS` مباشرة عبر شريحة المودم.
+            إصدار **مودم زيد v2.0.0 (Modem Zaid)**:
+            - **دعم موسع للأجهزة الجديدة والمستعصية**: إضافة بروتوكول المصادقة الثنائي لمودمات `ZLT / Tozed` (`cmd 232/100/99` و`Lua CGI` لطرازات `S10G, S25a, M30, M60m, M90 Pro, P28, X21`)، وبروتوكول `TP-Link MiFi` (`M7000, M7200, M7350, M7450, M7650`)، ومودمات `Tenda 4G`، و`D-Link / Realtek Boa`، ومودمات `ASR / Vortex / SAM` ذات مسار `/cgi/login.cgi` و`XML Login`، وإصلاح تعارض راوترات `Basic Auth`.
+            - **أدوات النظام والتطوير وتخصيص شاشة المودم (`System & Modding Tools`)**: إضافة فاحص مباشر لمنافذ النظام المفتوحة (`ADB :5555`, `Telnet :23`, `SSH :22`, `FTP :21`)، وزر فتح وضع المطورين (`Unlock ADB / Telnet`) عن بُعد، وفحص تحديثات النظام الرسمية (`OTA Firmware Check`)، وأداة كتابة اسم/توقيع على شاشة المودم (`LCD`).
           files: |
-            ModemZaid-arm64-v1.9.0.apk
-            ModemZaid-arm32-v1.9.0.apk
+            ModemZaid-arm64-v2.0.0.apk
+            ModemZaid-arm32-v2.0.0.apk
           make_latest: true

@@ -81,4 +81,13 @@ abstract class ModemAdapter {
       false;
 
   Future<bool> deleteSms(String id) async => false;
+
+  /// Sends hardware-specific developer unlock commands (ADB / Telnet / Debug USB/TCP)
+  /// when supported by the connected modem chipset.
+  Future<(bool, String)> unlockDeveloperMode() async =>
+      (false, 'هذا الطراز لا يدعم فتح وضع ADB/Telnet عبر أوامر الواي فاي المباشرة.');
+
+  /// Queries or triggers the modem's built-in OTA firmware update check.
+  Future<(bool, String)> checkFirmwareUpdate() async =>
+      (false, 'لا يتوفر خادم تحديث هوائي (OTA) مستجيب لهذا الطراز حالياً.');
 }

@@ -1548,4 +1548,53 @@ class ZteGoformAdapter extends ModemAdapter {
       'notCallback': 'true',
     });
   }
+
+  @override
+  Future<(bool, String)> unlockDeveloperMode() async {
+    final r1 = await _setCmd({
+      'goformId': 'SET_DEVICE_MODE',
+      'debug_enable': '1',
+    });
+    final r2 = await _setCmd({
+      'goformId': 'USB_MODE_SWITCH',
+      'usb_mode': '6',
+    });
+    final r3 = await _setCmd({
+      'goformId': 'ADB_SETTING',
+      'adb_switch': '1',
+      'adb_enable': '1',
+    });
+    if (r1 || r2 || r3) {
+      return (
+        true,
+        'تم تفعيل وضع المطورين (ADB / Debug Mode) في المودم بنجاح! يمكنك الآن التوصيل بكيبل USB أو الشبكة لتعديل ملفات الواجهة وتعريب الشاشة.'
+      );
+    }
+    return (
+      false,
+      'هذا الإصدار مقفل برمجياً ولا يقبل تفعيل ADB عبر الواي فاي (يتطلب وضع التفليش عبر USB).'
+    );
+  }
+
+  @override
+  Future<(bool, String)> checkFirmwareUpdate() async {
+    await _setCmd({
+      'goformId': 'CHECK_NEW_VERSION',
+      'if_has_select': 'check_now',
+    });
+    await Future.delayed(const Duration(seconds: 1));
+    final st = await _getCmd(
+        ['fota_new_version_state', 'new_version_state', 'wa_inner_version']);
+    final cur = _pickStr(st, ['wa_inner_version']);
+    final fota = _pickStr(st, ['fota_new_version_state', 'new_version_state']);
+    if (fota == 'version_has_new' || fota == '1' || fota == 'has_new_version') {
+      return (true, 'يتوفر تحديث رسمي جديد لنظام المودم على خادم الشركة!');
+    }
+    return (
+      true,
+      cur.isNotEmpty
+          ? 'نظام المودم يعمل حالياً على آخر إصدار متاح ($cur).'
+          : 'تم فحص التحديثات: لا يوجد تحديث هوائي جديد حالياً.'
+    );
+  }
 }

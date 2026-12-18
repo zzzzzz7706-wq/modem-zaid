@@ -793,4 +793,16 @@ class HuaweiHilinkAdapter extends ModemAdapter {
       '<request><Index>${const HtmlEscape().convert(id)}</Index></request>',
     );
   }
+
+  @override
+  Future<(bool, String)> checkFirmwareUpdate() async {
+    await _apiPost('/api/online-update/check-new-version', '<request></request>');
+    final doc = await _apiGet('/api/online-update/status');
+    final st = _findTag(doc, 'CurrentComponentStatus');
+    final ver = _findTag(doc, 'Version');
+    if (ver.isNotEmpty && st != '10') {
+      return (true, 'يتوفر تحديث جديد لنظام هواوي ($ver) جاهز للتنزيل.');
+    }
+    return (true, 'تم فحص خادم التحديثات: نظام المودم محدث لآخر إصدار متاح.');
+  }
 }

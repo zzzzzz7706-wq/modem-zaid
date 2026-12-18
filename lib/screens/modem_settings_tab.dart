@@ -43,12 +43,7 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
         cap.hasCellularSwitch ||
         cap.hasApnSettings;
     final hasControlTab = cap.hasSpeedLimit;
-    final hasGeneralTab = cap.hasAdminPassword ||
-        cap.hasLcdQrToggle ||
-        s.ssid.isNotEmpty ||
-        s.dhcpStartIp.isNotEmpty ||
-        cap.hasReboot ||
-        cap.hasPowerOff;
+    const hasGeneralTab = true;
 
     final availableTabs = <(int id, IconData icon, String title)>[
       (0, Icons.info_outline_rounded, 'نظرة سريعة'),
@@ -272,8 +267,9 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
                     if (_hasRealVal(widget.controller.identity.vendor))
                       _detailRow(
                           'الشركة المصنعة', widget.controller.identity.vendor, p),
-                    if (_hasRealVal(s.operatorName))
-                      _detailRow('مزود الخدمة', s.operatorName, p),
+                    if (_hasRealVal(widget.controller.displayOperatorName))
+                      _detailRow('مزود الخدمة',
+                          widget.controller.displayOperatorName, p),
                     if (_hasRealVal(s.band))
                       _detailRow('نطاق التردد الحالي', s.band, p),
                     if (_hasRealVal(s.rsrp))
@@ -1052,7 +1048,7 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
         const SizedBox(height: 14),
       ],
 
-      // System, Firmware Update, ADB/Telnet Unlocker & LCD/WebUI Customization Card
+      // Developer-Only Modem Customization & System Control Card (Protected by Admin Code)
       Container(
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
@@ -1068,10 +1064,16 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
               children: [
                 Row(
                   children: [
-                    _iconBox(Icons.memory_rounded, p.accentPrimary, p),
+                    _iconBox(
+                      widget.controller.isDeveloperUnlocked
+                          ? Icons.verified_user_rounded
+                          : Icons.lock_person_rounded,
+                      p.accentPrimary,
+                      p,
+                    ),
                     const SizedBox(width: 10),
                     Text(
-                      'النظام والتحديث وتخصيص المودم',
+                      'لوحة المطور وتخصيص المودم',
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
@@ -1081,16 +1083,20 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
                   ],
                 ),
                 _editActionPill(
-                  label: 'أدوات النظام',
-                  icon: Icons.build_circle_outlined,
+                  label: widget.controller.isDeveloperUnlocked
+                      ? 'فتح اللوحة'
+                      : 'دخول المطور',
+                  icon: widget.controller.isDeveloperUnlocked
+                      ? Icons.tune_rounded
+                      : Icons.key_rounded,
                   p: p,
-                  onTap: () => _openSystemToolsSheet(context),
+                  onTap: () => _promptDeveloperGateAndOpen(context),
                 ),
               ],
             ),
             const SizedBox(height: 8),
             Text(
-              'فحص تحديثات النظام، فتح منافذ المطورين (ADB / Telnet)، وتخصيص اسم/توقيع شاشة المودم وصفحة الويب.',
+              'قسم خاص بالمطور لتخصيص صفحة المودم، تعديل اسم المشغل (بدل YT)، التعريب الرسمي، كتابة التوقيع على الشاشة، وأدوات النظام.',
               style: TextStyle(fontSize: 12, color: p.textSecondary),
             ),
           ],
@@ -1126,10 +1132,146 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
     ];
   }
 
+  Future<void> _promptDeveloperGateAndOpen(BuildContext context) async {
+    final c = widget.controller;
+    if (c.isDeveloperUnlocked) {
+      _openSystemToolsSheet(context);
+      return;
+    }
+
+    final p = c.palette;
+    final codeCtrl = TextEditingController();
+    bool obscure = true;
+    String errorMsg = '';
+
+    final unlocked = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          backgroundColor: p.bgCard,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(22),
+            side: BorderSide(color: p.borderSubtle),
+          ),
+          title: Row(
+            children: [
+              Icon(Icons.lock_person_rounded, color: p.accentPrimary, size: 22),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'دخول لوحة تحكم المطور',
+                  style: TextStyle(
+                    fontSize: 16.5,
+                    fontWeight: FontWeight.w800,
+                    color: p.textPrimary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'أدخل رمز الأدمن الخاص بالمطور لفتح لوحة تخصيص المودم والصفحة:',
+                style: TextStyle(fontSize: 12.5, color: p.textSecondary),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: codeCtrl,
+                obscureText: obscure,
+                autofocus: true,
+                textDirection: TextDirection.ltr,
+                style: TextStyle(
+                  color: p.textPrimary,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 1.1,
+                ),
+                onSubmitted: (val) {
+                  if (c.verifyDeveloperCode(val)) {
+                    Navigator.pop(ctx, true);
+                  } else {
+                    setDlg(() =>
+                        errorMsg = 'رمز الأدمن غير صحيح — هذه اللوحة للمطور فقط');
+                  }
+                },
+                decoration: InputDecoration(
+                  labelText: 'رمز الأدمن السري',
+                  filled: true,
+                  fillColor: p.bgElevated,
+                  suffixIcon: IconButton(
+                    onPressed: () => setDlg(() => obscure = !obscure),
+                    icon: Icon(
+                      obscure
+                          ? Icons.visibility_outlined
+                          : Icons.visibility_off_outlined,
+                      color: p.accentSecondary,
+                      size: 19,
+                    ),
+                  ),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+              ),
+              if (errorMsg.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  errorMsg,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: p.danger,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text('إلغاء', style: TextStyle(color: p.textSecondary)),
+            ),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: p.accentPrimary,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              onPressed: () {
+                if (c.verifyDeveloperCode(codeCtrl.text)) {
+                  Navigator.pop(ctx, true);
+                } else {
+                  setDlg(() =>
+                      errorMsg = 'رمز الأدمن غير صحيح — هذه اللوحة للمطور فقط');
+                }
+              },
+              icon: const Icon(Icons.lock_open_rounded, size: 17),
+              label: const Text(
+                'فتح اللوحة',
+                style: TextStyle(fontWeight: FontWeight.w800),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (unlocked == true && context.mounted) {
+      setState(() {});
+      _openSystemToolsSheet(context);
+    }
+  }
+
   void _openSystemToolsSheet(BuildContext context) {
     final c = widget.controller;
     final p = c.palette;
     final s = c.status;
+    final opTextCtrl = TextEditingController(text: c.customOperatorName);
+    final sigTextCtrl = TextEditingController(text: c.developerSignature);
     final lcdTextCtrl = TextEditingController(text: s.ssid);
     Map<String, bool>? openPorts;
     bool scanningPorts = false;
@@ -1159,8 +1301,8 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
 
             return DraggableScrollableSheet(
               expand: false,
-              initialChildSize: 0.78,
-              maxChildSize: 0.92,
+              initialChildSize: 0.85,
+              maxChildSize: 0.94,
               builder: (ctx, scrollCtrl) {
                 return ListView(
                   controller: scrollCtrl,
@@ -1169,12 +1311,31 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text(
-                          'أدوات النظام والتطوير والشاشة',
-                          style: TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w800,
-                            color: p.textPrimary,
+                        Expanded(
+                          child: Text(
+                            'لوحة تحكم المطور وتخصيص المودم',
+                            style: TextStyle(
+                              fontSize: 16.5,
+                              fontWeight: FontWeight.w800,
+                              color: p.textPrimary,
+                            ),
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed: () {
+                            c.lockDeveloperPanel();
+                            Navigator.pop(ctx);
+                            if (mounted) setState(() {});
+                          },
+                          icon: Icon(Icons.lock_outline_rounded,
+                              size: 16, color: p.warning),
+                          label: Text(
+                            'قفل',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                              color: p.warning,
+                            ),
                           ),
                         ),
                         IconButton(
@@ -1185,7 +1346,165 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
                       ],
                     ),
                     const Divider(),
-                    // 0. Instant Built-in Arabized & Branded Modem WebUI (تطوير زيد الريمي)
+
+                    // 1. Custom Operator Name Override (Replace YT / 42110 with Developer Name)
+                    Text(
+                      '1. تعديل اسم المشغل (بدل YT / 42110 في التطبيق وصفحة المودم)',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: p.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        ('زيد الريمي', 'زيد الريمي'),
+                        ('زيد الريمي 4G', 'زيد الريمي 4G'),
+                        ('تطوير زيد الريمي', 'تطوير زيد الريمي'),
+                        ('استعادة الأصلي (YT)', ''),
+                      ]
+                          .map(
+                            (preset) => ActionChip(
+                              backgroundColor: p.bgElevated,
+                              side: BorderSide(color: p.borderSubtle),
+                              label: Text(
+                                preset.$1,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: preset.$2.isEmpty
+                                      ? p.warning
+                                      : p.accentSecondary,
+                                ),
+                              ),
+                              onPressed: () => setSheet(
+                                () => opTextCtrl.text = preset.$2,
+                              ),
+                            ),
+                          )
+                          .toList(),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: opTextCtrl,
+                            style: TextStyle(
+                              color: p.textPrimary,
+                              fontWeight: FontWeight.w700,
+                            ),
+                            decoration: InputDecoration(
+                              hintText:
+                                  'اكتب اسم المشغل المخصص (اتركه فارغاً لاسم المشغل الأصلي)',
+                              filled: true,
+                              fillColor: p.bgElevated,
+                              contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 10),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: p.accentPrimary,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 14, vertical: 12),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          onPressed: () async {
+                            final newOp = opTextCtrl.text.trim();
+                            await c.updateDeveloperCustomization(
+                              customOperator: newOp,
+                            );
+                            if (mounted) setState(() {});
+                            if (ctx.mounted) {
+                              setSheet(() {
+                                actionFeedback = newOp.isEmpty
+                                    ? 'تمت استعادة اسم المشغل الأصلي من الشريحة.'
+                                    : 'تم تغيير اسم المشغل إلى ($newOp) في التطبيق وواجهة المودم.';
+                              });
+                            }
+                          },
+                          child: const Text('حفظ'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 18),
+
+                    // 2. Developer Signature & Smart Modem Page Arabization / Customization
+                    Text(
+                      '2. تخصيص توقيع المطور وتعريب صفحة المودم',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: p.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '• المودمات الإنجليزية/الصينية تُترجم للعربية تلقائياً مع إبقاء اسم الدخول (admin) بدون ترجمة، والمودمات العربية الأصلية تبقى بلغتها مع إضافة توقيعك وتعديل اسم المشغل.',
+                      style: TextStyle(fontSize: 11.5, color: p.textSecondary),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: sigTextCtrl,
+                            style: TextStyle(
+                              color: p.textPrimary,
+                              fontWeight: FontWeight.w700,
+                            ),
+                            decoration: InputDecoration(
+                              hintText: 'تطوير زيد الريمي',
+                              filled: true,
+                              fillColor: p.bgElevated,
+                              contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 10),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: p.accentSecondary,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 14, vertical: 12),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          onPressed: () async {
+                            await c.updateDeveloperCustomization(
+                              signature: sigTextCtrl.text,
+                            );
+                            if (mounted) setState(() {});
+                            if (ctx.mounted) {
+                              setSheet(() {
+                                actionFeedback =
+                                    'تم حفظ توقيع المطور (${c.developerSignature}) بنجاح.';
+                              });
+                            }
+                          },
+                          child: const Text('حفظ'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
                     ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
                         backgroundColor: p.success,
@@ -1195,20 +1514,24 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
                           borderRadius: BorderRadius.circular(14),
                         ),
                       ),
-                      onPressed: () {
-                        Navigator.pop(ctx);
+                      onPressed: () async {
+                        await c.updateDeveloperCustomization(
+                          signature: sigTextCtrl.text,
+                          customOperator: opTextCtrl.text,
+                        );
+                        if (ctx.mounted) Navigator.pop(ctx);
                         c.openBrandedModemWebUi();
                       },
                       icon: const Icon(Icons.language_rounded, size: 20),
-                      label: const Text(
-                        'فتح واجهة المودم المعربة • تطوير زيد الريمي',
-                        style: TextStyle(
+                      label: Text(
+                        'فتح صفحة المودم المخصصة • ${c.developerSignature}',
+                        style: const TextStyle(
                           fontSize: 13.5,
                           fontWeight: FontWeight.w800,
                         ),
                       ),
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 8),
                     OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(vertical: 11),
@@ -1228,7 +1551,7 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
                       icon: Icon(Icons.translate_rounded,
                           size: 18, color: p.accentPrimary),
                       label: Text(
-                        'إجبار تعريب لغة المودم الداخلية (NVRAM)',
+                        'تفعيل التعريب الرسمي الداخلي للمودم (NVRAM ar)',
                         style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w700,
@@ -1236,10 +1559,127 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
                         ),
                       ),
                     ),
-                    const SizedBox(height: 16),
-                    // 1. Live System Ports Status (ADB / Telnet / SSH / FTP)
+
+                    if (actionFeedback.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: p.bgElevated,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: p.accentSecondary),
+                        ),
+                        child: Text(
+                          actionFeedback,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: p.textPrimary,
+                          ),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 18),
+
+                    // 3. Custom Text / Signature on Modem LCD Screen (via Display Name / SSID)
+                    if (s.capabilities.hasWifiEdit) ...[
+                      Text(
+                        '3. كتابة اسم أو توقيع يظهر على شاشة المودم الخارجية (LCD)',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: p.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          c.developerSignature,
+                          'زيد الريمي 4G',
+                          'Zaid Al-Raimi 4G',
+                        ]
+                            .toSet()
+                            .map(
+                              (preset) => ActionChip(
+                                backgroundColor: p.bgElevated,
+                                side: BorderSide(color: p.borderSubtle),
+                                label: Text(
+                                  preset,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: p.accentSecondary,
+                                  ),
+                                ),
+                                onPressed: () => setSheet(
+                                  () => lcdTextCtrl.text = preset,
+                                ),
+                              ),
+                            )
+                            .toList(),
+                      ),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: lcdTextCtrl,
+                              style: TextStyle(
+                                  color: p.textPrimary,
+                                  fontWeight: FontWeight.w700),
+                              decoration: InputDecoration(
+                                hintText: 'مثال: تطوير زيد الريمي',
+                                filled: true,
+                                fillColor: p.bgElevated,
+                                contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 12, vertical: 10),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: p.success,
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 14, vertical: 12),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            onPressed: c.isBusyAction
+                                ? null
+                                : () async {
+                                    final txt = lcdTextCtrl.text.trim();
+                                    if (txt.isEmpty) return;
+                                    final ok = await c.saveWifiSettings(
+                                      ssid: txt,
+                                      password: s.wifiPassword,
+                                      hideSsid: s.isHiddenSsid,
+                                      maxClients: s.maxClients,
+                                    );
+                                    if (ctx.mounted) {
+                                      setSheet(() {
+                                        actionFeedback = ok
+                                            ? 'تم تحديث النص على شاشة المودم بنجاح ($txt).'
+                                            : 'تعذر إرسال النص إلى المودم.';
+                                      });
+                                    }
+                                  },
+                            child: const Text('تطبيق'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 18),
+                    ],
+
+                    // 4. Live System Ports Status (ADB / Telnet / SSH / FTP) & Firmware Update
                     Text(
-                      '1. فحص منافذ النظام المفتوحة في المودم (${c.identity.gatewayIp})',
+                      '4. منافذ المطورين في المودم (${c.identity.gatewayIp}) وتحديث النظام',
                       style: TextStyle(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w700,
@@ -1281,8 +1721,7 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
                           );
                         }).toList(),
                       ),
-                    const SizedBox(height: 14),
-                    // 2. Unlock ADB / Telnet & Check Firmware Update Buttons
+                    const SizedBox(height: 12),
                     Row(
                       children: [
                         Expanded(
@@ -1349,157 +1788,6 @@ class _ModemSettingsTabState extends State<ModemSettingsTab> {
                           ),
                         ),
                       ],
-                    ),
-                    if (actionFeedback.isNotEmpty) ...[
-                      const SizedBox(height: 10),
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: p.bgElevated,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: p.accentSecondary),
-                        ),
-                        child: Text(
-                          actionFeedback,
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: p.textPrimary,
-                          ),
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 18),
-                    // 3. Custom Text / Signature on Modem LCD Screen (via Display Name / SSID)
-                    if (s.capabilities.hasWifiEdit) ...[
-                      Text(
-                        '2. كتابة اسم أو توقيع يظهر على شاشة المودم (LCD)',
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                          color: p.textPrimary,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Wrap(
-                        spacing: 8,
-                        children: [
-                          'تطوير زيد الريمي',
-                          'زيد الريمي 4G',
-                          'Zaid Al-Raimi 4G',
-                        ]
-                            .map(
-                              (preset) => ActionChip(
-                                backgroundColor: p.bgElevated,
-                                side: BorderSide(color: p.borderSubtle),
-                                label: Text(
-                                  preset,
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: p.accentSecondary,
-                                  ),
-                                ),
-                                onPressed: () => setSheet(
-                                  () => lcdTextCtrl.text = preset,
-                                ),
-                              ),
-                            )
-                            .toList(),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'تعرض جميع مودمات الشاشة (LCD) اسم الشبكة الرئيسي مباشرة على شاشة المودم. يمكنك كتابة اسمك أو توقيعك (مثل: تطوير زيد 4G) ليظهر على الشاشة:',
-                        style: TextStyle(fontSize: 11.5, color: p.textSecondary),
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: lcdTextCtrl,
-                              style: TextStyle(
-                                  color: p.textPrimary,
-                                  fontWeight: FontWeight.w700),
-                              decoration: InputDecoration(
-                                hintText: 'مثال: Zaid-4G',
-                                filled: true,
-                                fillColor: p.bgElevated,
-                                contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 12, vertical: 10),
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          ElevatedButton(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: p.success,
-                              foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 14, vertical: 12),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                            ),
-                            onPressed: c.isBusyAction
-                                ? null
-                                : () async {
-                                    final txt = lcdTextCtrl.text.trim();
-                                    if (txt.isEmpty) return;
-                                    final ok = await c.saveWifiSettings(
-                                      ssid: txt,
-                                      password: s.wifiPassword,
-                                      hideSsid: s.isHiddenSsid,
-                                      maxClients: s.maxClients,
-                                    );
-                                    if (ctx.mounted) {
-                                      setSheet(() {
-                                        actionFeedback = ok
-                                            ? 'تم تحديث النص على شاشة المودم بنجاح ($txt).'
-                                            : 'تعذر إرسال النص إلى المودم.';
-                                      });
-                                    }
-                                  },
-                            child: const Text('تطبيق'),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 18),
-                    ],
-                    // 4. Technical Guide for Full Firmware Arabization & WebUI Branding
-                    Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: p.bgElevated.withOpacity(0.7),
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: p.borderSubtle),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'كيف يتم تعريب النظام أو كتابة "تطوير ..." داخل صفحة المودم بشكل دائم؟',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w800,
-                              color: p.accentSecondary,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            '• إذا فتح منفذ ADB (5555) أو Telnet (23) أعلاه: يمكنك الدخول للمودم وتعديل ملفات مجلد الويب (/etc_rw/www أو /app/webroot أو /www) مباشرة وإضافة توقيعك وتعريب القوائم والصور بدون تفليش كامل.\n'
-                            '• إذا كانت المنافذ مغلقة في النظام الرسمي: تكون ملفات النظام محمية للقراءة فقط (SquashFS)، ويلزم تعديل ملف الفلاشة (WebUI/Firmware) وتفليشه بالكمبيوتر عبر كيبل USB حسب المعالج (${c.identity.protocolLabel}).',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              height: 1.5,
-                              color: p.textSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
                     ),
                   ],
                 );

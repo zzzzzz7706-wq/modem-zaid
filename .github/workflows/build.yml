@@ -138,21 +138,21 @@ jobs:
       - name: Build Ultra-Slim Split-ABI Release APKs
         run: |
           flutter build apk --release --split-per-abi --tree-shake-icons --obfuscate --split-debug-info=/tmp/symbols
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ModemZaid-arm64-v2.1.0.apk
-          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk ModemZaid-arm32-v2.1.0.apk
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ModemZaid-arm64-v2.2.0.apk
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk ModemZaid-arm32-v2.2.0.apk
           ls -lh ModemZaid-arm*.apk
 
       - name: Publish Slim APKs to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.1.0
-          name: "مودم زيد v2.1.0 — واجهة المودم المدمجة المعربة بتوقيع (تطوير زيد الريمي) وإجبار التعريب الداخلي"
+          tag_name: v2.2.0
+          name: "مودم زيد v2.2.0 — دعم موسع لمودمات Olax، ترجمة ذكية للواجهات غير العربية فقط، ولوحة تحكم المطور المحمية"
           body: |
-            إصدار **مودم زيد v2.1.0 (تطوير زيد الريمي)**:
-            - **متصفح واجهة المودم المدمج المعرب بتوقيع (تطوير زيد الريمي)**: فتح صفحة أي مودم (`192.168.43.1`, `192.168.8.1`, `192.168.0.1`, `192.168.1.1`) مباشرة عبر الواي فاي مع تسجيل دخول تلقائي (`Digest / Basic / Web Form`)، وتعريب فوري لجميع القوائم والأزرار الإنجليزية والصينية، وتثبيت شعار وتوقيع **تعريب وتطوير: زيد الريمي** داخل الصفحة بدون زيادة في حجم التطبيق.
-            - **إجبار تعريب لغة المودم الداخلية (`Force NVRAM Arabic Locale`)**: إرسال أمر تحويل لغة المودم الأصلية إلى العربية (`ar`) في ذاكرة الإعدادات لجميع المودمات التي تحتوي على حزمة عربية مخفية (`ZTE / StarSpeed / Huawei / ZLT / Notion / Alcatel`).
-            - **قوالب جاهزة لشاشة المودم (`LCD`)**: أزرار سريعة لكتابة **تطوير زيد الريمي** أو **زيد الريمي 4G** على شاشة المودم الخارجية بنقرة واحدة.
+            إصدار **مودم زيد v2.2.0 (تطوير زيد الريمي)**:
+            - **إصلاح شامل لمودمات Olax والمودمات ذات التحويل المحلي (`olax.wifi` / `m.home` / `homerouter.cpe`)**: منع تصنيفها بالخطأ كـ "شبكة كروت (هوتسبوت)" ودعم أوامر `multi_data=1` وتحويلات الصفحات المحلية بالكامل.
+            - **إصلاح اسم المستخدم `admin` والترجمة الذكية الانتقائية في متصفح المودم المدمج**: إبقاء اسم المستخدم `admin` وحقول الإدخال بدون ترجمة لتجنب رفض تسجيل الدخول، وترجمة المودمات الإنجليزية/الصينية فقط مع ترك المودمات العربية الأصلية بلغتها الطبيعية.
+            - **لوحة تخصيص المودم المحمية للمطور فقط**: حماية إعدادات تخصيص صفحة المودم، وتعديل اسم المشغل (بدل `YT` / `42110`)، والتعريب الرسمي الداخلي (`NVRAM ar`)، وتخصيص التوقيع برمز خاص بالمطور فقط.
           files: |
-            ModemZaid-arm64-v2.1.0.apk
-            ModemZaid-arm32-v2.1.0.apk
+            ModemZaid-arm64-v2.2.0.apk
+            ModemZaid-arm32-v2.2.0.apk
           make_latest: true

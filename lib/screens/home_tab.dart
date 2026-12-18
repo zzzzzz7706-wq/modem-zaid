@@ -64,7 +64,8 @@ class HomeTab extends StatelessWidget {
                 Text(
                   [
                     if (modelLabel.isNotEmpty) modelLabel,
-                    if (s.operatorName.isNotEmpty) s.operatorName,
+                    if (controller.displayOperatorName.isNotEmpty)
+                      controller.displayOperatorName,
                     controller.isConnectionLost ? 'إعادة اتصال...' : 'مباشر',
                   ].join(' • '),
                   maxLines: 1,

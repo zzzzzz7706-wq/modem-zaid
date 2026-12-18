@@ -648,18 +648,38 @@ class ModemDetector {
   }
 
   /// Detects MikroTik RouterOS Hotspot & Wi-Fi voucher captive portals ("شبكات الكروت")
-  /// so the app never mistakes a voucher login portal for a 4G modem admin interface.
+  /// without false-flagging Olax / Huawei / ZLT / 4G Mobile Hotspot modems that redirect
+  /// to local vanity domains (e.g. `http://olax.wifi/`, `http://m.home/`, `/hotspot/`).
   static bool _isCaptiveVoucherPortal(_PageScan page, String ip) {
     final lower = page.html.toLowerCase();
     final loc = (page.headers['location'] ?? '').toLowerCase();
 
-    // Redirecting HTTP `/` to a different external hostname or `/login?dst=` captive portal
-    if (loc.isNotEmpty) {
-      if (loc.contains('/login?dst=') || loc.contains('/hotspot/')) return true;
-      if (loc.startsWith('http://') && !loc.startsWith('http://$ip')) {
-        return true;
-      }
+    // Never flag pages that clearly belong to a 4G/LTE modem or router admin UI
+    const modemMarkers = [
+      'goform_get_cmd_process',
+      'goform_set_cmd_process',
+      'xml_action.cgi',
+      'http.cgi',
+      'lua.cgi',
+      'qcmap',
+      'jrd/webapi',
+      'hilink',
+      'olax',
+      'zlt',
+      'starspeed',
+      'star speed',
+      'vortex',
+      '4g mobile hotspot',
+      '4g cpe',
+      'lte cpe',
+      'luci',
+    ];
+    for (final m in modemMarkers) {
+      if (lower.contains(m)) return false;
     }
+
+    // Unmistakable MikroTik RouterOS Hotspot redirect or CHAP login markers
+    if (loc.contains('/login?dst=')) return true;
     if (lower.contains('chap-id') && lower.contains('chap-challenge')) {
       return true;
     }
@@ -733,21 +753,21 @@ class ModemDetector {
       ),                                                                         // [4] ZTE / StarSpeed / Olax LD
       _rawHttp(
         ip,
-        '/goform/goform_get_cmd_process?isTest=false&cmd=model_name',
+        '/goform/goform_get_cmd_process?isTest=false&multi_data=1&cmd=model_name,SSID1',
         localIp,
         timeout: fastProbeTimeout,
         extraHeaders: zteReqHeaders,
-      ),                                                                         // [5] ZTE / StarSpeed / Olax single key
+      ),                                                                         // [5] ZTE / StarSpeed / Olax multi_data
       _rawHttp(
         ip,
-        '/reqproc/proc_get?isTest=false&cmd=model_name',
+        '/reqproc/proc_get?isTest=false&multi_data=1&cmd=model_name,SSID1',
         localIp,
         timeout: fastProbeTimeout,
         extraHeaders: zteReqHeaders,
-      ),                                                                         // [6] Qualcomm / Speed 4G / Demo-Webs
-      _rawHttp(ip, '/cgi-bin/http.cgi', localIp, timeout: fastProbeTimeout),     // [7] Tozed / ZLT / StarSpeed HTTP CGI
-      _rawHttp(ip, '/cgi-bin/lua.cgi', localIp, timeout: fastProbeTimeout),      // [8] Tozed / ZLT / StarSpeed Lua CGI
-      _rawHttp(ip, '/cgi-bin/mycgi.cgi', localIp, timeout: fastProbeTimeout),    // [9] ZLT S25a / M90 / SAM CGI variant
+      ),                                                                         // [6] Qualcomm / Olax / Speed 4G / Demo-Webs
+      _rawHttp(ip, '/cgi-bin/http.cgi', localIp, timeout: fastProbeTimeout),     // [7] Tozed / ZLT / Olax HTTP CGI
+      _rawHttp(ip, '/cgi-bin/lua.cgi', localIp, timeout: fastProbeTimeout),      // [8] Tozed / ZLT / Olax Lua CGI
+      _rawHttp(ip, '/cgi-bin/mycgi.cgi', localIp, timeout: fastProbeTimeout),    // [9] ZLT S25a / M90 / Olax CGI variant
       _rawHttp(
         ip,
         '/cgi/xml_action.cgi?method=get&module=duster&file=status1',
@@ -1568,7 +1588,22 @@ class ModemDetector {
     if (n.isEmpty || n.startsWith('#')) return null;
     if (n.startsWith('http://') || n.startsWith('https://')) {
       final u = Uri.tryParse(n);
-      if (u == null || u.scheme != 'http' || u.host != ip) return null;
+      if (u == null || u.scheme != 'http') return null;
+      final h = u.host.toLowerCase();
+      final isLocalModemHost = h == ip ||
+          h.endsWith('.wifi') ||
+          h.endsWith('.cpe') ||
+          h.endsWith('.home') ||
+          h.endsWith('.router') ||
+          h.endsWith('.local') ||
+          h.endsWith('.lan') ||
+          h.contains('olax') ||
+          h.contains('ztedevice') ||
+          h.contains('homerouter') ||
+          h.contains('tplinkmifi') ||
+          h.contains('tendawifi') ||
+          h.contains('mifi');
+      if (!isLocalModemHost) return null;
       if (u.hasPort && u.port != 80) return null;
       final p = u.path.isEmpty ? '/' : u.path;
       return u.hasQuery ? '$p?${u.query}' : p;

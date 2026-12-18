@@ -59,6 +59,57 @@ class AppController extends ChangeNotifier {
   String _customGatewayIp = '';
   String get customGatewayIp => _customGatewayIp;
 
+  String _developerSignature = 'تطوير زيد الريمي';
+  String get developerSignature => _developerSignature;
+
+  String _customOperatorName = '';
+  String get customOperatorName => _customOperatorName;
+
+  bool _isDeveloperUnlocked = false;
+  bool get isDeveloperUnlocked => _isDeveloperUnlocked;
+
+  /// Effective operator name displayed across the app (overrides YT / 42110 when set by developer).
+  String get displayOperatorName {
+    final custom = _customOperatorName.trim();
+    if (custom.isNotEmpty) return custom;
+    return _status.operatorName;
+  }
+
+  static const String _kDeveloperAdminCode = 'android1';
+
+  bool verifyDeveloperCode(String input) {
+    if (input.trim() == _kDeveloperAdminCode) {
+      _isDeveloperUnlocked = true;
+      notifyListeners();
+      return true;
+    }
+    return false;
+  }
+
+  void lockDeveloperPanel() {
+    _isDeveloperUnlocked = false;
+    notifyListeners();
+  }
+
+  Future<void> updateDeveloperCustomization({
+    String? signature,
+    String? customOperator,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (signature != null) {
+      final cleanSig = signature.trim().isEmpty
+          ? 'تطوير زيد الريمي'
+          : signature.trim();
+      _developerSignature = cleanSig;
+      await prefs.setString('dev_signature', cleanSig);
+    }
+    if (customOperator != null) {
+      _customOperatorName = customOperator.trim();
+      await prefs.setString('dev_custom_operator', _customOperatorName);
+    }
+    notifyListeners();
+  }
+
   /// Real service number of the CURRENTLY connected & logged-in modem only.
   /// Never falls back to a number remembered from a previous modem.
   String get currentModemNumber =>
@@ -111,6 +162,10 @@ class AppController extends ChangeNotifier {
     _savedUsername = prefs.getString('saved_username') ?? 'admin';
     _savedPassword = prefs.getString('saved_password') ?? 'admin';
     _customGatewayIp = prefs.getString('custom_gateway_ip') ?? '';
+    final savedSig = prefs.getString('dev_signature') ?? '';
+    _developerSignature =
+        savedSig.trim().isEmpty ? 'تطوير زيد الريمي' : savedSig.trim();
+    _customOperatorName = prefs.getString('dev_custom_operator') ?? '';
     // Older versions persisted the previous modem's number and showed it for
     // any modem – remove it so only the live number is ever displayed.
     await prefs.remove('last_modem_number');
@@ -936,7 +991,7 @@ class AppController extends ChangeNotifier {
     notifyListeners();
     try {
       final res =
-          await _adapter!.forceArabicLocale(signature: 'تطوير زيد الريمي');
+          await _adapter!.forceArabicLocale(signature: _developerSignature);
       if (res.$1) _addAlert(res.$2);
       return res;
     } finally {
@@ -953,7 +1008,8 @@ class AppController extends ChangeNotifier {
       url: 'http://$ip/',
       username: _savedUsername,
       password: _savedPassword,
-      signature: 'تطوير زيد الريمي',
+      signature: _developerSignature,
+      customOperator: _customOperatorName,
     );
   }
 

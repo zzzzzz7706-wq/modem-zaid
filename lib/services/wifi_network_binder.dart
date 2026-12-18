@@ -73,12 +73,14 @@ class WifiNetworkBinder {
   }
 
   /// Opens the connected modem's live WebUI inside a native Android Wi-Fi-bound
-  /// WebView with automatic Arabic translation and custom developer branding.
+  /// WebView with automatic English-only Arabic translation, custom operator name,
+  /// and custom developer branding.
   static Future<bool> openBrandedModemWebUi({
     required String url,
     required String username,
     required String password,
     String signature = 'تطوير زيد الريمي',
+    String customOperator = '',
   }) async {
     try {
       final ok = await _channel.invokeMethod<bool>('openBrandedWebUi', {
@@ -86,6 +88,7 @@ class WifiNetworkBinder {
         'username': username,
         'password': password,
         'signature': signature,
+        'customOperator': customOperator,
       });
       return ok == true;
     } catch (_) {

@@ -59,9 +59,10 @@ class MainActivity : FlutterFragmentActivity() {
                             val user = call.argument<String>("username") ?: "admin"
                             val pass = call.argument<String>("password") ?: "admin"
                             val sig = call.argument<String>("signature") ?: "تطوير زيد الريمي"
+                            val customOp = call.argument<String>("customOperator") ?: ""
                             readWifiInfo(true)
                             runOnUiThread {
-                                showBrandedWebUiDialog(url, user, pass, sig)
+                                showBrandedWebUiDialog(url, user, pass, sig, customOp)
                             }
                             result.success(true)
                         }
@@ -85,7 +86,8 @@ class MainActivity : FlutterFragmentActivity() {
         url: String,
         username: String,
         password: String,
-        signature: String
+        signature: String,
+        customOperator: String
     ) {
         val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
@@ -116,7 +118,7 @@ class MainActivity : FlutterFragmentActivity() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         val titleTv = TextView(this).apply {
-            text = "واجهة المودم المعربة • $signature"
+            text = "واجهة المودم • $signature"
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             typeface = Typeface.DEFAULT_BOLD
@@ -154,9 +156,9 @@ class MainActivity : FlutterFragmentActivity() {
         }
 
         lateinit var langToggleBtn: TextView
-        langToggleBtn = pillBtn("التعريب: مفعل", "#059669") {
+        langToggleBtn = pillBtn("التعريب: ذكي", "#059669") {
             translateEnabled = !translateEnabled
-            langToggleBtn.text = if (translateEnabled) "التعريب: مفعل" else "الأصلي"
+            langToggleBtn.text = if (translateEnabled) "التعريب: ذكي" else "الأصلي"
             (langToggleBtn.background as? GradientDrawable)?.setColor(
                 Color.parseColor(if (translateEnabled) "#059669" else "#475569")
             )
@@ -209,7 +211,7 @@ class MainActivity : FlutterFragmentActivity() {
         cm.setAcceptThirdPartyCookies(webView, true)
 
         var httpAuthAttempts = 0
-        val jsPayload = buildArabizerScript(username, password, signature)
+        val jsPayload = buildArabizerScript(username, password, signature, customOperator)
 
         webView.webViewClient = object : WebViewClient() {
             override fun onReceivedHttpAuthRequest(
@@ -248,7 +250,7 @@ class MainActivity : FlutterFragmentActivity() {
                 if (translateEnabled) {
                     view?.evaluateJavascript(jsPayload, null)
                 } else {
-                    val badgeOnly = buildSignatureOnlyScript(signature)
+                    val badgeOnly = buildSignatureOnlyScript(signature, customOperator)
                     view?.evaluateJavascript(badgeOnly, null)
                 }
             }
@@ -316,8 +318,9 @@ class MainActivity : FlutterFragmentActivity() {
         webView.loadUrl(url)
     }
 
-    private fun buildSignatureOnlyScript(signature: String): String {
+    private fun buildSignatureOnlyScript(signature: String, customOperator: String): String {
         val sigJson = JSONObject.quote("مودم زيد 4G • $signature")
+        val opJson = JSONObject.quote(customOperator.trim())
         return """
             (function() {
               if (!document.getElementById('mz_zaid_banner')) {
@@ -327,6 +330,17 @@ class MainActivity : FlutterFragmentActivity() {
                 b.style.cssText = 'background:linear-gradient(90deg,#312e81,#6d28d9);color:#fff;text-align:center;padding:7px 12px;font-weight:bold;font-size:13px;font-family:sans-serif;z-index:2147483647;position:relative;direction:rtl;box-shadow:0 2px 8px rgba(0,0,0,0.3);';
                 if (document.body) document.body.insertBefore(b, document.body.firstChild);
               }
+              var customOp = $opJson;
+              if (customOp && document.body) {
+                var w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null, false);
+                var n;
+                while ((n = w.nextNode())) {
+                  var t = (n.nodeValue || '').trim();
+                  if (t === 'YT' || t === '42110' || t === 'Yemen 4G' || t === 'Yemen Telecom' || t === 'CHN-CT') {
+                    n.nodeValue = ' ' + customOp + ' ';
+                  }
+                }
+              }
             })();
         """.trimIndent()
     }
@@ -334,12 +348,14 @@ class MainActivity : FlutterFragmentActivity() {
     private fun buildArabizerScript(
         username: String,
         password: String,
-        signature: String
+        signature: String,
+        customOperator: String
     ): String {
-        val userJson = JSONObject.quote(username)
+        val userJson = JSONObject.quote(username.ifEmpty { "admin" })
         val passJson = JSONObject.quote(password)
-        val sigJson = JSONObject.quote("تعريب وتطوير: زيد الريمي")
-        val headerJson = JSONObject.quote("واجهة المودم الذكية • $signature")
+        val sigJson = JSONObject.quote(signature)
+        val headerJson = JSONObject.quote("مودم زيد 4G • $signature")
+        val customOpJson = JSONObject.quote(customOperator.trim())
         return """
             (function() {
               if (window.__mzZaidInstalled) {
@@ -348,6 +364,7 @@ class MainActivity : FlutterFragmentActivity() {
               }
               window.__mzZaidInstalled = true;
 
+              // Never translate 'admin', 'root', or 'user' so login username fields never break!
               var dict = {
                 "home": "الرئيسية",
                 "status": "حالة المودم",
@@ -420,7 +437,6 @@ class MainActivity : FlutterFragmentActivity() {
                 "upgrade": "ترقية النظام",
                 "system": "النظام",
                 "management": "الإدارة",
-                "admin": "المدير",
                 "administration": "إدارة المودم",
                 "modify password": "تغيير كلمة المرور",
                 "change password": "تغيير كلمة المرور",
@@ -485,6 +501,8 @@ class MainActivity : FlutterFragmentActivity() {
                 "未连接": "غير متصل"
               };
 
+              var customOp = $customOpJson;
+
               function ensureBanner() {
                 if (!document.body) return;
                 if (!document.getElementById('mz_zaid_banner')) {
@@ -505,6 +523,18 @@ class MainActivity : FlutterFragmentActivity() {
 
               var autoFilled = false;
               function tryAutofillLogin() {
+                var txtInputs = document.querySelectorAll('input[type="text"], input:not([type])');
+                for (var j = 0; j < txtInputs.length; j++) {
+                  var idn = ((txtInputs[j].id || '') + ' ' + (txtInputs[j].name || '')).toLowerCase();
+                  if (idn.indexOf('user') !== -1 || idn.indexOf('usr') !== -1 || idn.indexOf('account') !== -1) {
+                    // Ensure ASCII username ('admin') and repair if anything translated it
+                    if (!txtInputs[j].value || txtInputs[j].value.indexOf('المدير') !== -1) {
+                      txtInputs[j].value = $userJson;
+                      txtInputs[j].dispatchEvent(new Event('input', {bubbles: true}));
+                      txtInputs[j].dispatchEvent(new Event('change', {bubbles: true}));
+                    }
+                  }
+                }
                 if (autoFilled) return;
                 var pwInputs = document.querySelectorAll('input[type="password"]');
                 if (pwInputs.length > 0) {
@@ -516,28 +546,46 @@ class MainActivity : FlutterFragmentActivity() {
                       autoFilled = true;
                     }
                   }
-                  var txtInputs = document.querySelectorAll('input[type="text"]');
-                  for (var j = 0; j < txtInputs.length; j++) {
-                    var idn = ((txtInputs[j].id || '') + ' ' + (txtInputs[j].name || '')).toLowerCase();
-                    if ((idn.indexOf('user') !== -1 || idn.indexOf('usr') !== -1 || idn.indexOf('account') !== -1) && !txtInputs[j].value) {
-                      txtInputs[j].value = $userJson || 'admin';
-                      txtInputs[j].dispatchEvent(new Event('input', {bubbles: true}));
-                    }
-                  }
                 }
               }
 
-              function translateText(raw) {
+              function isPageAlreadyArabic() {
+                if (!document.body) return false;
+                var cloneTxt = (document.body.innerText || '').replace($headerJson, '').replace($sigJson, '');
+                var arMatches = cloneTxt.match(/[\u0600-\u06FF]/g);
+                return arMatches && arMatches.length > 28;
+              }
+
+              function replaceOperatorText(raw) {
+                if (!customOp || !raw) return null;
+                var t = raw.trim();
+                if (t === 'YT' || t === '42110' || t === 'Yemen 4G' || t === 'Yemen4G' || t === 'Yemen Telecom' || t === 'يمن فورجي' || t === 'CHN-CT' || t === '中国电信') {
+                  return customOp;
+                }
+                if (t.indexOf('FDD_LTE 42110') !== -1) {
+                  return t.replace('42110', customOp);
+                }
+                if (t.indexOf('FDD_LTE YT') !== -1) {
+                  return t.replace('YT', customOp);
+                }
+                return null;
+              }
+
+              function translateText(raw, skipDict) {
                 if (!raw) return null;
+                var opRep = replaceOperatorText(raw);
+                if (opRep) return opRep;
                 var trimmed = raw.replace(/\s+/g, ' ').trim();
                 if (!trimmed || trimmed.length > 45) return null;
                 var clean = trimmed.replace(/[:：>»]+${'$'}/, '').trim().toLowerCase();
+                if (clean === 'admin' || clean === 'root' || clean === 'user') return null;
+                if (clean.indexOf('copyright') !== -1 || clean.indexOf('all rights reserved') !== -1 || trimmed.indexOf('حقوق الطبع') !== -1) {
+                  return $sigJson;
+                }
+                if (skipDict) return null;
                 if (dict.hasOwnProperty(clean)) {
                   var suffix = trimmed.slice(-1) === ':' || trimmed.slice(-1) === '：' ? ':' : '';
                   return dict[clean] + suffix;
-                }
-                if (clean.indexOf('copyright') !== -1 || clean.indexOf('all rights reserved') !== -1) {
-                  return $sigJson;
                 }
                 return null;
               }
@@ -546,6 +594,8 @@ class MainActivity : FlutterFragmentActivity() {
                 ensureBanner();
                 tryAutofillLogin();
                 if (!document.body) return;
+                // Only run English->Arabic dictionary when the modem page is NOT already Arabic!
+                var alreadyAr = isPageAlreadyArabic();
 
                 var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null, false);
                 var node;
@@ -553,24 +603,28 @@ class MainActivity : FlutterFragmentActivity() {
                   var p = node.parentNode;
                   if (!p) continue;
                   var tag = (p.tagName || '').toUpperCase();
-                  if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'TEXTAREA') continue;
+                  // Never modify form values/options/scripts/editable nodes
+                  if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'OPTION' || tag === 'SELECT') continue;
+                  if (p.isContentEditable) continue;
                   if (p.id === 'mz_zaid_banner' || p.id === 'mz_zaid_footer') continue;
-                  var rep = translateText(node.nodeValue);
-                  if (rep && node.nodeValue !== rep) {
+                  var pid = ((p.id || '') + ' ' + (p.className || '')).toLowerCase();
+                  if (pid.indexOf('user') !== -1 || pid.indexOf('account') !== -1) {
+                    if ((node.nodeValue || '').trim().toLowerCase() === 'admin') continue;
+                  }
+                  var rep = translateText(node.nodeValue, alreadyAr);
+                  if (rep && node.nodeValue.trim() !== rep.trim()) {
                     node.nodeValue = ' ' + rep + ' ';
                   }
                 }
 
-                var btns = document.querySelectorAll('input[type="button"], input[type="submit"], input[type="reset"], input[placeholder]');
-                for (var i = 0; i < btns.length; i++) {
-                  var el = btns[i];
-                  if (el.value) {
-                    var rv = translateText(el.value);
-                    if (rv) el.value = rv;
-                  }
-                  if (el.placeholder) {
-                    var rp = translateText(el.placeholder);
-                    if (rp) el.placeholder = rp;
+                if (!alreadyAr) {
+                  var btns = document.querySelectorAll('input[type="button"], input[type="submit"], input[type="reset"]');
+                  for (var i = 0; i < btns.length; i++) {
+                    var el = btns[i];
+                    if (el.value) {
+                      var rv = translateText(el.value, false);
+                      if (rv) el.value = rv;
+                    }
                   }
                 }
               }

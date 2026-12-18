@@ -612,9 +612,9 @@ class _MainShellState extends State<MainShell> {
                     ),
                   ),
                   const SizedBox(height: 2),
-                  const Text(
-                    'تطوير زيد الريمي',
-                    style: TextStyle(
+                  Text(
+                    c.developerSignature,
+                    style: const TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w700,
                       color: Color(0xFFE9D5FF),

@@ -816,7 +816,7 @@ class _LoginScreenState extends State<LoginScreen>
                       ],
                       const SizedBox(height: 24),
                       Text(
-                        'مودم زيد v2.1.0 • تطوير زيد الريمي',
+                        'مودم زيد v2.2.0 • ${c.developerSignature}',
                         style: TextStyle(
                           color: p.textSecondary.withOpacity(0.85),
                           fontSize: 12.5,

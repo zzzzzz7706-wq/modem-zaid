@@ -1741,13 +1741,13 @@ class ZteGoformAdapter extends ModemAdapter {
         'EncrypType': 'AES',
       });
       if (sText.isNotEmpty) {
-        final pass5 = currentStatus.wifi5gPassword.isNotEmpty
-            ? currentStatus.wifi5gPassword
+        final pass5 = currentStatus.wifiPassword5g.isNotEmpty
+            ? currentStatus.wifiPassword5g
             : newPass;
         okSecondary = await updateWifi5g(
           ssid: sText,
           password: pass5,
-          hideSsid: currentStatus.isHidden5gSsid,
+          hideSsid: currentStatus.isHiddenSsid5g,
           maxClients:
               currentStatus.maxClients5g > 0 ? currentStatus.maxClients5g : 10,
           enabled: true,
@@ -1756,10 +1756,10 @@ class ZteGoformAdapter extends ModemAdapter {
         // Also sync 5.8GHz if it was mirroring the main screen line
         await updateWifi5g(
           ssid: pText,
-          password: currentStatus.wifi5gPassword.isNotEmpty
-              ? currentStatus.wifi5gPassword
+          password: currentStatus.wifiPassword5g.isNotEmpty
+              ? currentStatus.wifiPassword5g
               : newPass,
-          hideSsid: currentStatus.isHidden5gSsid,
+          hideSsid: currentStatus.isHiddenSsid5g,
           maxClients:
               currentStatus.maxClients5g > 0 ? currentStatus.maxClients5g : 10,
           enabled: true,

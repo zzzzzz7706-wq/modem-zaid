@@ -120,10 +120,10 @@ abstract class ModemAdapter {
     if (sec.isNotEmpty && currentStatus.capabilities.hasDualBandWifi) {
       ok2 = await updateWifi5g(
         ssid: sec,
-        password: currentStatus.wifi5gPassword.isNotEmpty
-            ? currentStatus.wifi5gPassword
+        password: currentStatus.wifiPassword5g.isNotEmpty
+            ? currentStatus.wifiPassword5g
             : newPass,
-        hideSsid: currentStatus.isHidden5gSsid,
+        hideSsid: currentStatus.isHiddenSsid5g,
         maxClients:
             currentStatus.maxClients5g > 0 ? currentStatus.maxClients5g : 10,
         enabled: true,
